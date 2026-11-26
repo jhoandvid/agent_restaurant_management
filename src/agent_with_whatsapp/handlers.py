@@ -1,8 +1,9 @@
-"""Registro de handlers. Aquí conectas tu lógica (agente, CRM, base de datos, etc.).
+"""Enrutado de eventos de Evolution.
 
-Uso:
+El agente se conecta con AGENT en .env (ver agents/). Además puedes registrar lógica propia:
+
     @on_message
-    async def responder(msg: IncomingMessage, ctx: Context): ...
+    async def guardar_en_crm(msg: IncomingMessage, ctx: Context): ...
 
     @on_event("connection.update")
     async def estado(event: WebhookEvent, ctx: Context): ...
@@ -15,8 +16,12 @@ from dataclasses import dataclass
 
 from redis.asyncio import Redis
 
+from . import pipeline
+from .agents import Agent
 from .config import Settings
+from .conversation import Handoff, MessageBuffer, Store
 from .evolution import EvolutionClient, IncomingMessage, WebhookEvent
+from .integrations.chatwoot import ChatwootClient
 
 log = logging.getLogger(__name__)
 
@@ -26,6 +31,11 @@ class Context:
     evolution: EvolutionClient
     redis: Redis
     settings: Settings
+    store: Store
+    handoff: Handoff
+    buffer: MessageBuffer
+    agent: Agent | None = None
+    chatwoot: ChatwootClient | None = None
 
 
 MessageHandler = Callable[[IncomingMessage, Context], Awaitable[None]]
@@ -36,7 +46,7 @@ _event_handlers: dict[str, list[EventHandler]] = defaultdict(list)
 
 
 def on_message(fn: MessageHandler) -> MessageHandler:
-    """Se ejecuta por cada mensaje entrante (excluye los enviados por ti)."""
+    """Se ejecuta por cada mensaje entrante de un cliente (no los enviados por ti)."""
     _message_handlers.append(fn)
     return fn
 
@@ -56,19 +66,23 @@ async def dispatch(event: WebhookEvent, ctx: Context) -> None:
     for handler in [*_event_handlers.get(name, []), *_event_handlers.get("*", [])]:
         await _safe(handler, event, ctx)
 
-    if name != "messages.upsert":
+    if name not in ("messages.upsert", "send.message"):
         return
     msg = IncomingMessage.from_event(event)
-    if msg is None or msg.from_me:
+    if msg is None or not msg.message_id:
         return
-
-    # Evolution puede reintentar el webhook: deduplicamos por id de mensaje
+    # Evolution puede reintentar o enviar el mismo mensaje en dos eventos: deduplicamos
     if not await ctx.redis.set(f"wa:seen:{msg.instance}:{msg.message_id}", 1, nx=True, ex=86400):
-        log.debug("Mensaje duplicado ignorado %s", msg.message_id)
         return
 
+    if msg.from_me:
+        await _safe(pipeline.on_outgoing, msg, ctx)
+        return
+    if name != "messages.upsert":
+        return
     for handler in _message_handlers:
         await _safe(handler, msg, ctx)
+    await _safe(pipeline.on_incoming, msg, ctx)
 
 
 async def _safe(handler: Callable[..., Awaitable[None]], *args: object) -> None:
@@ -79,18 +93,11 @@ async def _safe(handler: Callable[..., Awaitable[None]], *args: object) -> None:
 
 
 # ------------------------------------------------------------------
-# Handlers de ejemplo: reemplázalos por tu lógica
+# Handlers de ejemplo
 # ------------------------------------------------------------------
 @on_message
 async def log_message(msg: IncomingMessage, ctx: Context) -> None:
     log.info("[%s] %s (%s): %s", msg.instance, msg.push_name, msg.number, msg.text or f"<{msg.message_type}>")
-
-
-@on_message
-async def echo(msg: IncomingMessage, ctx: Context) -> None:
-    if not ctx.settings.echo_enabled or msg.is_group or not msg.text:
-        return
-    await ctx.evolution.send_text(msg.remote_jid, f"Eco: {msg.text}", instance=msg.instance)
 
 
 @on_event("connection.update")

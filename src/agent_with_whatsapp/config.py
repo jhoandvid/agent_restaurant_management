@@ -7,28 +7,67 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    # ---------------- Evolution ----------------
     evolution_base_url: str = "http://localhost:8080"
     evolution_api_key: str
     evolution_instance: str = "main"
-
-    # Obligatorias: la app no arranca sin ellas
-    webhook_secret: str = Field(min_length=24)
-    app_api_key: str = Field(min_length=24)
-
-    redis_url: str = "redis://localhost:6379/0"
-    database_url: str = ""
-
     # Crea la instancia EVOLUTION_INSTANCE al arrancar la app si no existe
     auto_create_instance: bool = True
 
-    echo_enabled: bool = False
+    # ---------------- Seguridad (obligatorias) ----------------
+    webhook_secret: str = Field(min_length=24)
+    app_api_key: str = Field(min_length=24)
 
-    # Chatwoot (integración nativa de Evolution)
+    # ---------------- Infra ----------------
+    redis_url: str = "redis://localhost:6379/0"
+    database_url: str = ""
+    log_level: str = "INFO"
+
+    # ---------------- Agente ----------------
+    # generic | none | echo | claude | "paquete.modulo:Clase" (tu propio agente)
+    agent: str = "generic"
+    # Mensaje del agente "generic" y respaldo si otro agente no devuelve nada o falla
+    agent_generic_message: str = (
+        "¡Hola! Gracias por escribirnos 🙌 Recibimos tu mensaje y en breve te respondemos."
+    )
+    # El agente "generic" responde como máximo una vez cada N horas por chat
+    agent_generic_cooldown_hours: float = 12.0
+    agent_model: str = "claude-opus-5-5"
+    # low | medium | high | xhigh | max (chat suele ir bien en low/medium)
+    agent_effort: str = "medium"
+    agent_max_tokens: int = 4096
+    agent_system_prompt_file: str = "prompts/system.md"
+    # Espera tras el último mensaje antes de responder (agrupa mensajes seguidos)
+    agent_debounce_seconds: float = 4.0
+    # Mensajes previos que recibe el agente como contexto
+    agent_history_limit: int = 30
+    # Si se define, el bot SOLO responde a estos números (coma). Útil para pruebas.
+    agent_allowed_numbers: str = ""
+    agent_reply_groups: bool = False
+    agent_max_concurrency: int = 10
+    agent_max_retries: int = 3
+
+    # ---------------- Traspaso a humano ----------------
+    # Horas que el bot queda en silencio en un chat tras intervenir un humano
+    handoff_ttl_hours: float = 24.0
+    handoff_message: str = "Te comunico con un asesor. En breve te responde 🙌"
+    chatwoot_handoff_label: str = "humano"
+
+    # ---------------- Chatwoot ----------------
     chatwoot_url_internal: str = "http://chatwoot:3000"
     chatwoot_account_id: str = ""
     chatwoot_api_token: str = ""
     chatwoot_inbox_name: str = "WhatsApp"
-    log_level: str = "INFO"
+    # URL con la que Chatwoot llama a esta app (para reactivar el bot al resolver)
+    app_url_internal: str = "http://app:8000"
+
+    @property
+    def allowed_numbers(self) -> set[str]:
+        return {n.strip().lstrip("+") for n in self.agent_allowed_numbers.split(",") if n.strip()}
+
+    @property
+    def chatwoot_enabled(self) -> bool:
+        return bool(self.chatwoot_account_id and self.chatwoot_api_token)
 
 
 @lru_cache

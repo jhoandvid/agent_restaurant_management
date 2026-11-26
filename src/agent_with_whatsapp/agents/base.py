@@ -1,0 +1,54 @@
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Literal, Protocol, runtime_checkable
+
+from ..evolution.schemas import IncomingMessage
+
+Role = Literal["user", "assistant", "human"]
+
+
+@dataclass(frozen=True)
+class HistoryItem:
+    """Mensaje previo del chat. `human` = respuesta de un asesor (Chatwoot o el teléfono)."""
+
+    role: Role
+    content: str
+    created_at: datetime | None = None
+
+
+@dataclass
+class Turn:
+    """Lo que recibe el agente: los mensajes nuevos (ya agrupados) + el historial."""
+
+    instance: str
+    chat_id: str  # remoteJid; úsalo como id de conversación
+    number: str
+    contact_name: str | None
+    messages: list[IncomingMessage]
+    history: list[HistoryItem] = field(default_factory=list)
+
+    @property
+    def text(self) -> str:
+        """Mensajes nuevos unidos en un solo texto. Los adjuntos se ven como [imageMessage], etc."""
+        return "\n".join(render_message(m) for m in self.messages)
+
+
+@dataclass
+class Reply:
+    """Respuesta del agente. Ambos campos son opcionales."""
+
+    text: str | None = None
+    # True = pasar la conversación a un humano (el bot queda en silencio en este chat)
+    handoff: bool = False
+    handoff_reason: str | None = None
+
+
+@runtime_checkable
+class Agent(Protocol):
+    async def reply(self, turn: Turn) -> Reply | None: ...
+
+
+def render_message(msg: IncomingMessage) -> str:
+    if msg.text:
+        return msg.text
+    return f"[{msg.message_type}]"

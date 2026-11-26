@@ -10,13 +10,17 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Qu
 from pydantic import BaseModel
 from redis.asyncio import Redis
 
-from . import handlers
+from . import handlers, pipeline
+from .agents import load_agent
+from .conversation import Handoff, MemoryStore, MessageBuffer, PostgresStore, Store
+from .integrations.chatwoot import ChatwootClient, chat_ids_from_chatwoot
 from .config import get_settings
 from .evolution import EvolutionClient, EvolutionError, WebhookEvent
 
 settings = get_settings()
 logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("agent_with_whatsapp")
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 class _RedactTokenFilter(logging.Filter):
@@ -44,13 +48,72 @@ def require_api_key(x_api_key: str = Header(default="")) -> None:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     evolution = EvolutionClient(settings.evolution_base_url, settings.evolution_api_key, settings.evolution_instance)
     redis = Redis.from_url(settings.redis_url, decode_responses=True)
-    app.state.ctx = handlers.Context(evolution=evolution, redis=redis, settings=settings)
-    task = asyncio.create_task(ensure_instance(evolution)) if settings.auto_create_instance else None
+
+    store: Store
+    if settings.database_url:
+        store = await PostgresStore.connect(settings.database_url)
+    else:
+        log.warning("DATABASE_URL vacío: el historial se guarda en memoria y se pierde al reiniciar")
+        store = MemoryStore()
+
+    agent = load_agent(settings)
+    chatwoot = (
+        ChatwootClient(settings.chatwoot_url_internal, settings.chatwoot_account_id, settings.chatwoot_api_token)
+        if settings.chatwoot_enabled
+        else None
+    )
+    ctx = handlers.Context(
+        evolution=evolution,
+        redis=redis,
+        settings=settings,
+        store=store,
+        handoff=Handoff(redis, int(settings.handoff_ttl_hours * 3600)),
+        buffer=MessageBuffer(redis, settings.agent_debounce_seconds, settings.agent_max_retries),
+        agent=agent,
+        chatwoot=chatwoot,
+    )
+    app.state.ctx = ctx
+
+    stop = asyncio.Event()
+    tasks: list[asyncio.Task] = []
+    if settings.auto_create_instance:
+        tasks.append(asyncio.create_task(ensure_instance(evolution)))
+    if chatwoot:
+        tasks.append(asyncio.create_task(ensure_chatwoot_webhook(chatwoot)))
+    if agent:
+        log.info("Agente activo: %s", type(agent).__name__)
+        if settings.allowed_numbers:
+            log.warning("AGENT_ALLOWED_NUMBERS activo: solo responde a %s", ", ".join(sorted(settings.allowed_numbers)))
+        tasks.append(asyncio.create_task(pipeline.worker(ctx, stop)))
+    else:
+        log.info("Sin agente (AGENT=none): solo se reciben y registran eventos")
+
     yield
-    if task:
-        task.cancel()
+
+    stop.set()
+    await asyncio.sleep(0.6)
+    for t in tasks:
+        t.cancel()
+    if chatwoot:
+        await chatwoot.close()
+    if agent and hasattr(agent, "close"):
+        await agent.close()
+    await store.close()
     await evolution.close()
     await redis.aclose()
+
+
+async def ensure_chatwoot_webhook(chatwoot: ChatwootClient, retries: int = 30) -> None:
+    """Chatwoot avisa a la app al resolver una conversación -> el bot vuelve a responder en ese chat."""
+    url = f"{settings.app_url_internal.rstrip('/')}/webhook/chatwoot?token={settings.webhook_secret}"
+    for _ in range(retries):
+        try:
+            await chatwoot.ensure_webhook(url, ["conversation_status_changed"])
+            return
+        except Exception as exc:  # noqa: BLE001 - Chatwoot puede tardar en arrancar
+            log.debug("Chatwoot no disponible (%s), reintentando…", exc)
+            await asyncio.sleep(5)
+    log.error("No se pudo registrar el webhook en Chatwoot")
 
 
 async def ensure_instance(evolution: EvolutionClient, retries: int = 30, delay: float = 2.0) -> None:
@@ -120,7 +183,38 @@ async def evolution_webhook(
     return {"received": True}
 
 
-# ---------------- Endpoints utilitarios ----------------
+@app.post("/webhook/chatwoot")
+async def chatwoot_webhook(request: Request, token: str = Query(default="")) -> dict[str, Any]:
+    """Al resolver una conversación en Chatwoot, el bot vuelve a atender ese chat."""
+    if not secrets.compare_digest(token, settings.webhook_secret):
+        raise HTTPException(status_code=401, detail="invalid token")
+    payload = await request.json()
+    released = 0
+    if payload.get("event") == "conversation_status_changed" and payload.get("status") == "resolved":
+        for chat_id in chat_ids_from_chatwoot(payload):
+            released += await _ctx(request).handoff.release_chat(chat_id)
+        if released:
+            log.info("Chatwoot resolvió la conversación %s: bot reactivado", payload.get("id"))
+    return {"released": released}
+
+
+# ---------------- Endpoints de administración (header X-API-Key) ----------------
+@app.get("/handoff", dependencies=[Depends(require_api_key)])
+async def list_handoffs(request: Request) -> list[dict[str, Any]]:
+    """Chats donde el bot está en silencio porque los atiende un humano."""
+    return await _ctx(request).handoff.list_active()
+
+
+@app.post("/handoff/{instance}/{chat_id}", dependencies=[Depends(require_api_key)])
+async def start_handoff(instance: str, chat_id: str, request: Request) -> dict[str, bool]:
+    await _ctx(request).handoff.activate(instance, chat_id, "Manual")
+    return {"active": True}
+
+
+@app.delete("/handoff/{instance}/{chat_id}", dependencies=[Depends(require_api_key)])
+async def end_handoff(instance: str, chat_id: str, request: Request) -> dict[str, bool]:
+    """Devuelve el chat al bot."""
+    return {"released": await _ctx(request).handoff.release(instance, chat_id)}
 class SendText(BaseModel):
     number: str
     text: str
@@ -129,7 +223,15 @@ class SendText(BaseModel):
 
 @app.post("/send/text", dependencies=[Depends(require_api_key)])
 async def send_text(body: SendText, request: Request) -> Any:
+    ctx = _ctx(request)
+    instance = body.instance or settings.evolution_instance
+    chat_id = body.number if "@" in body.number else f"{body.number.lstrip('+')}@s.whatsapp.net"
+    # Enviado por el sistema, no por un humano: no debe silenciar al bot
+    await ctx.handoff.expect_bot_message(instance, chat_id, body.text)
     try:
-        return await _ctx(request).evolution.send_text(body.number, body.text, instance=body.instance)
+        res = await ctx.evolution.send_text(body.number, body.text, instance=instance)
     except EvolutionError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.body) from exc
+    if isinstance(res, dict) and (msg_id := res.get("key", {}).get("id")):
+        await ctx.handoff.mark_bot_message(instance, msg_id)
+    return res

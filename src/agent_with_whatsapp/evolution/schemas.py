@@ -40,7 +40,7 @@ class IncomingMessage(BaseModel):
     text: str | None = None
     has_media: bool = False
     timestamp: datetime
-    raw: dict[str, Any] = Field(repr=False)
+    raw: dict[str, Any] = Field(default_factory=dict, repr=False)  # no se guarda en la cola
 
     @classmethod
     def from_event(cls, event: WebhookEvent) -> "IncomingMessage | None":

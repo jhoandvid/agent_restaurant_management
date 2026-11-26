@@ -12,3 +12,7 @@ wheels/
 # Env
 .env
 *.png
+
+# Datos y respaldos (sesiones de WhatsApp, bases de datos, datos personales)
+data/
+backups/

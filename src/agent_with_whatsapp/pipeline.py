@@ -1,0 +1,179 @@
+"""Flujo del agente: mensaje entrante -> cola (agrupa) -> agente -> respuesta -> historial.
+
+    WhatsApp ─▶ webhook ─▶ on_incoming ─▶ MessageBuffer (Redis) ─▶ worker ─▶ process_batch
+                                                                             │
+                                  ┌──────────── handoff activo? ── sí ──▶ solo guarda historial
+                                  └─ no ─▶ Agent.reply(Turn) ─▶ send_text ─▶ historial
+                                                     └─ handoff=True ─▶ silencio + Chatwoot
+"""
+
+import asyncio
+import contextlib
+import logging
+from typing import TYPE_CHECKING
+
+from .agents.base import Reply, Turn, render_message
+from .evolution.client import EvolutionError
+from .evolution.schemas import IncomingMessage
+
+if TYPE_CHECKING:
+    from .handlers import Context
+
+log = logging.getLogger(__name__)
+
+
+def _ignored_chat(jid: str) -> bool:
+    return jid.endswith("@broadcast") or jid.startswith("status@") or jid.endswith("@newsletter")
+
+
+async def on_incoming(msg: IncomingMessage, ctx: "Context") -> None:
+    """Mensaje de un cliente."""
+    s = ctx.settings
+    if ctx.agent is None or _ignored_chat(msg.remote_jid):
+        return
+    if msg.is_group and not s.agent_reply_groups:
+        return
+    if s.allowed_numbers and msg.number not in s.allowed_numbers:
+        return
+    if await ctx.handoff.is_active(msg.instance, msg.remote_jid):
+        # Lo atiende un humano: solo guardamos el historial
+        await ctx.store.add(msg.instance, msg.remote_jid, "user", render_message(msg), msg.message_id)
+        return
+    await ctx.buffer.push(msg)
+
+
+async def on_outgoing(msg: IncomingMessage, ctx: "Context") -> None:
+    """Mensaje enviado desde tu número: si no lo envió el bot, lo envió un humano."""
+    if _ignored_chat(msg.remote_jid) or msg.is_group:
+        return
+    if await ctx.handoff.is_bot_message(msg.instance, msg.remote_jid, msg.message_id, msg.text):
+        return
+    text = render_message(msg)
+    await ctx.store.add(msg.instance, msg.remote_jid, "human", text, msg.message_id)
+    if ctx.agent is not None:
+        await ctx.handoff.activate(msg.instance, msg.remote_jid, "Respondió un humano")
+        log.info("[%s] %s: humano respondió, bot en silencio", msg.instance, msg.number)
+
+
+async def process_batch(key: str, msgs: list[IncomingMessage], ctx: "Context") -> None:
+    instance, chat_id = ctx.buffer.split_key(key)
+    try:
+        if await ctx.handoff.is_active(instance, chat_id):
+            await _store_user(msgs, ctx)
+            await ctx.buffer.done(key)
+            return
+
+        last = msgs[-1]
+        history = await ctx.store.history(instance, chat_id, ctx.settings.agent_history_limit)
+        turn = Turn(
+            instance=instance, chat_id=chat_id, number=last.number,
+            contact_name=last.push_name, messages=msgs, history=history,
+        )
+        _background(ctx.evolution.mark_as_read(chat_id, last.message_id, instance=instance))
+        _background(ctx.evolution.send_presence(chat_id, "composing", delay=3000, instance=instance))
+
+        assert ctx.agent is not None
+        reply = await ctx.agent.reply(turn)
+        sent_id, sent_text = await _deliver(reply, turn, ctx)
+    except EvolutionError as exc:
+        # 4xx (p. ej. número inexistente) no se arregla reintentando; 429/5xx sí
+        retryable = exc.status_code == 429 or exc.status_code >= 500
+        log.error("Evolution rechazó el envío a %s (%s): %s", key, exc.status_code, exc.body)
+        await ctx.buffer.fail(key, retryable=retryable)
+        return
+    except Exception:
+        log.exception("Error procesando %s (se reintentará)", key)
+        if await ctx.buffer.fail(key):
+            await _send_generic_fallback(instance, chat_id, ctx)
+        return
+
+    # Ya se respondió: a partir de aquí los errores no deben provocar un reenvío
+    try:
+        await _store_user(msgs, ctx)
+        if sent_text:
+            await ctx.store.add(instance, chat_id, "assistant", sent_text, sent_id)
+    except Exception:
+        log.exception("No se pudo guardar el historial de %s", key)
+    await ctx.buffer.done(key)
+
+
+async def _deliver(reply: Reply | None, turn: Turn, ctx: "Context") -> tuple[str | None, str | None]:
+    if reply is None:
+        return None, None
+    text = reply.text or (ctx.settings.handoff_message if reply.handoff else None)
+    sent_id = None
+    if text:
+        await ctx.handoff.expect_bot_message(turn.instance, turn.chat_id, text)
+        res = await ctx.evolution.send_text(turn.chat_id, text, instance=turn.instance, delay=800)
+        sent_id = (res or {}).get("key", {}).get("id") if isinstance(res, dict) else None
+        if sent_id:
+            await ctx.handoff.mark_bot_message(turn.instance, sent_id)
+    if reply.handoff:
+        reason = reply.handoff_reason or "Solicitado por el agente"
+        await ctx.handoff.activate(turn.instance, turn.chat_id, reason)
+        log.info("[%s] %s: traspaso a humano (%s)", turn.instance, turn.number, reason)
+        if ctx.chatwoot:
+            try:
+                await ctx.chatwoot.escalate(turn.number, reason, ctx.settings.chatwoot_handoff_label)
+            except Exception:
+                log.exception("No se pudo marcar el traspaso en Chatwoot")
+    return sent_id, text
+
+
+async def _send_generic_fallback(instance: str, chat_id: str, ctx: "Context") -> None:
+    """El agente falló en todos los intentos: que el cliente no se quede sin respuesta."""
+    text = ctx.settings.agent_generic_message
+    try:
+        await ctx.handoff.expect_bot_message(instance, chat_id, text)
+        res = await ctx.evolution.send_text(chat_id, text, instance=instance)
+        if isinstance(res, dict) and (msg_id := res.get("key", {}).get("id")):
+            await ctx.handoff.mark_bot_message(instance, msg_id)
+        await ctx.store.add(instance, chat_id, "assistant", text, None)
+    except Exception:
+        log.exception("Tampoco se pudo enviar el mensaje genérico a %s", chat_id)
+
+
+async def _store_user(msgs: list[IncomingMessage], ctx: "Context") -> None:
+    for m in msgs:
+        await ctx.store.add(m.instance, m.remote_jid, "user", render_message(m), m.message_id)
+
+
+_tasks: set[asyncio.Task] = set()
+
+
+def _background(coro) -> None:  # noqa: ANN001
+    async def run() -> None:
+        with contextlib.suppress(Exception):
+            await coro
+
+    t = asyncio.create_task(run())
+    _tasks.add(t)
+    t.add_done_callback(_tasks.discard)
+
+
+async def worker(ctx: "Context", stop: asyncio.Event) -> None:
+    """Saca de la cola los chats listos y los procesa (en paralelo entre chats, en orden dentro de cada chat)."""
+    if n := await ctx.buffer.recover():
+        log.warning("Recuperados %s lotes pendientes de una ejecución anterior", n)
+    sem = asyncio.Semaphore(ctx.settings.agent_max_concurrency)
+    running: set[asyncio.Task] = set()
+
+    async def run(key: str, msgs: list[IncomingMessage]) -> None:
+        async with sem:
+            await process_batch(key, msgs, ctx)
+
+    log.info("Worker del agente iniciado (debounce %.1fs)", ctx.settings.agent_debounce_seconds)
+    while not stop.is_set():
+        try:
+            for key, msgs in await ctx.buffer.claim_due():
+                t = asyncio.create_task(run(key, msgs))
+                running.add(t)
+                t.add_done_callback(running.discard)
+        except Exception:
+            log.exception("Error leyendo la cola")
+            await asyncio.sleep(2)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(stop.wait(), timeout=0.5)
+    # Lo que quede a medias se recupera en el próximo arranque
+    for t in running:
+        t.cancel()
