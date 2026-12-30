@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .agents.base import WEB, Reply, Turn
 from .agents.personal import is_owner, sdk_options
 from .config import Settings
-from .evolution.client import EvolutionError
+from .channels import ChannelError
 from .outbox import send
 from .shop import Order
 from .shop.models import PaymentState
@@ -170,7 +170,7 @@ async def submit(
     return updated, note
 
 
-async def from_whatsapp(ctx: "Context", turn: Turn) -> Reply | None:
+async def from_chat(ctx: "Context", turn: Turn) -> Reply | None:
     """Respuesta a un comprobante, o None si el mensaje no trae uno: entonces contesta el agente."""
     media = next((m for m in reversed(turn.messages) if m.message_type in _MEDIA), None)
     if media is None or media.is_group or turn.desk is None:
@@ -179,20 +179,20 @@ async def from_whatsapp(ctx: "Context", turn: Turn) -> Reply | None:
     if not waiting:
         return None
     try:
-        file = await ctx.evolution.get_media_base64(media.message_id, instance=turn.instance)
+        file = await ctx.channel(turn.instance).get_media_base64(media.message_id, instance=turn.instance)
         data = base64.b64decode(file["base64"])
-    except (EvolutionError, httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
+    except (ChannelError, httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
         log.error("No se pudo descargar el comprobante de %s: %r", turn.number, exc)
         return Reply(text="No pude abrir la imagen. ¿Me la envías otra vez, por favor?")
     if len(data) > MAX_IMAGE_BYTES:
         return Reply(text="Ese archivo pesa demasiado. ¿Me envías una captura de pantalla del comprobante?")
-    read = not _personal(ctx) or is_owner(ctx.settings, turn.number)
+    read = not _personal(ctx) or is_owner(ctx.settings, turn.instance, turn.number)
     _, text = await submit(ctx, waiting, data, chat=(turn.instance, turn.chat_id), read=read)
     return Reply(text=text)
 
 
 async def notify(ctx: "Context", order: Order, text: str) -> bool:
-    """Le escribe al cliente por el chat donde pidió. False si WhatsApp no lo recibió."""
+    """Le escribe al cliente por el chat donde pidió. False si no lo recibió."""
     chat = await ctx.shop.payments.chat(order.id)
     if chat is None:
         return False
@@ -211,7 +211,7 @@ class PaymentOut(BaseModel):
 
 class SettingsOut(PaymentSettings):
     reader: Literal["", "api", "personal"]  # quién lee los comprobantes; vacío: solo el equipo
-    reads_own_whatsapp: bool  # con "personal": hay un único número autorizado
+    reads_own_chat: bool  # con "personal": hay una única persona autorizada en WhatsApp o Telegram
 
 
 class ReviewIn(BaseModel):
@@ -277,7 +277,7 @@ def create_payments_router(require_api_key: Callable[..., None]) -> APIRouter:
         ctx = request.app.state.ctx
         return SettingsOut(
             **settings.model_dump(), reader=ctx.receipts.mode if ctx.receipts else "",
-            reads_own_whatsapp=len(ctx.settings.allowed_numbers) == 1,
+            reads_own_chat=1 in (len(ctx.settings.allowed_numbers), len(ctx.settings.telegram_ids)),
         )
 
     @admin.put("/payment-settings", status_code=204)

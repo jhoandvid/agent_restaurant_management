@@ -47,7 +47,7 @@ export function TrackingPage() {
             <p className="muted">{when(order.created_at)} · {order.delivery === "domicilio" ? "A domicilio" : "Recoges en el local"}</p>
             <div aria-live="polite">
               {order.status === "cancelado" ? (
-                <p className="cancelled">Este pedido fue cancelado. Si no lo esperabas, escríbenos por WhatsApp.</p>
+                <p className="cancelled">Este pedido fue cancelado. Si no lo esperabas, escríbenos por el chat.</p>
               ) : (
                 <ol className="timeline">
                   {path.map((step, i) => (

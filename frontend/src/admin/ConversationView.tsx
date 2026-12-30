@@ -3,9 +3,10 @@ import { ArrowLeft, Check, Hand, Send } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { admin } from "../api";
 import { ErrorText, StatusBadge } from "../components/ui";
-import { CASE_LABEL, PAUSE_LABEL, contactName, money, readable, times, when } from "../format";
+import { CASE_LABEL, CHANNEL_LABEL, PAUSE_LABEL, contactName, money, readable, times, when } from "../format";
 import type { ConversationDetail, Order, OrderStatus } from "../types";
 import { StateBadge } from "./ConversationsPage";
+import { Attachment } from "./Attachment";
 import { OrderDrawer } from "./OrderDrawer";
 import { useBot } from "./SettingsPage";
 
@@ -57,7 +58,7 @@ export function ConversationView({ instance, chatId, onClose }: { instance: stri
         {back}
         <div>
           <h2>{contactName(c)}</h2>
-          <p className="muted">{c.web ? "Chat web" : "WhatsApp"}{c.phone && ` · ${c.phone}`}{c.web && c.phone && " (sin verificar)"}</p>
+          <p className="muted">{CHANNEL_LABEL[c.channel]}{c.phone && ` · ${c.phone}`}{c.channel !== "whatsapp" && c.phone && " (sin verificar)"}</p>
         </div>
         <StateBadge conversation={c} />
         {!botOff && (c.state === "normal" || c.state === "saturated") && (
@@ -94,7 +95,8 @@ export function ConversationView({ instance, chatId, onClose }: { instance: stri
         {messages.map((m, i) => (
           <div key={i} className={`message ${m.role}`}>
             <small className="muted">{AUTHOR[m.role]}{m.at && ` · ${when(m.at)}`}</small>
-            <p className="bubble">{readable(m.text)}</p>
+            <p className="bubble">{readable(m.text, c.channel === "whatsapp" ? ": ábrelo en WhatsApp" : "")}</p>
+            {m.file && <Attachment path={`${path}/file?id=${encodeURIComponent(m.file)}`} />}
           </div>
         ))}
       </div>

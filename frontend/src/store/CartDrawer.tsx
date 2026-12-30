@@ -85,7 +85,7 @@ export function CartDrawer({ profile, lines, total, change, remove, clear, onClo
             ))}
           </fieldset>
           <label>Nombre<input name="customer_name" required maxLength={80} autoComplete="name" defaultValue={profile?.name} /></label>
-          <label>WhatsApp<input name="phone" type="tel" required maxLength={25} autoComplete="tel" placeholder="300 123 4567" defaultValue={profile?.phone} /></label>
+          <label>Celular<input name="phone" type="tel" required maxLength={25} autoComplete="tel" placeholder="300 123 4567" defaultValue={profile?.phone} /></label>
           {delivery === "domicilio" && (
             <label>Dirección<input name="address" required maxLength={200} autoComplete="street-address" defaultValue={profile?.address} /></label>
           )}

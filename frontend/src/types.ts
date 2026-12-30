@@ -14,7 +14,7 @@ export interface PaymentSettings {
   accounts: Account[];
   instructions: string;
   reader: "" | "api" | "personal";
-  reads_own_whatsapp: boolean;
+  reads_own_chat: boolean;
 }
 
 export interface OrderPaymentInfo {
@@ -135,6 +135,7 @@ export interface Conversation {
   instance: string;
   chat_id: string;
   web: boolean;
+  channel: "web" | "telegram" | "whatsapp";
   name: string;
   phone: string;
   last_role: Role | null;
@@ -157,7 +158,7 @@ export interface ConversationPage {
 
 export interface ConversationDetail {
   conversation: Conversation;
-  messages: { role: Role; text: string; at: string | null }[];
+  messages: { role: Role; text: string; at: string | null; file: string | null }[];
   customer: Customer | null;
   orders: Order[];
   reachable: boolean;
@@ -200,7 +201,13 @@ export interface BotSettings {
   off_since: string | null;
 }
 
-export type EvalChannel = "whatsapp" | "web";
+export interface TelegramStatus {
+  state: "off" | "connecting" | "open" | "error";
+  username: string;
+  problem: string;
+}
+
+export type EvalChannel = "telegram" | "whatsapp" | "web";
 
 export interface EvalResult {
   scenario: string;

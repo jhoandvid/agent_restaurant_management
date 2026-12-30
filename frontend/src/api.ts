@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 
 const FIELD_ERRORS: Record<string, string> = {
-  phone: "Revisa el número de WhatsApp: solo dígitos, entre 7 y 15.",
+  phone: "Revisa el número de celular: solo dígitos, entre 7 y 15.",
   address: "Escribe la dirección de entrega.",
   customer_name: "Escribe tu nombre.",
   name: "Escribe el nombre.",

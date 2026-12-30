@@ -4,8 +4,10 @@ import json
 import logging
 from typing import Any
 
+from ..channels import TELEGRAM
 from ..shop import DeskError, Order, OrderDesk
 from ..shop.desk import Cart, money
+from ..shop.session import WEB
 
 log = logging.getLogger(__name__)
 
@@ -87,7 +89,7 @@ ORDER_TOOLS = [
         "No guardes datos de otras personas ni nada que no haya dicho.",
         name=_TEXT,
         address={**_TEXT, "description": "Dirección completa, con apartamento, barrio y referencias."},
-        phone={**_TEXT, "description": "Solo en la web; en WhatsApp ya se conoce."},
+        phone={**_TEXT, "description": "Donde no se conoce (web y Telegram); en WhatsApp ya se sabe."},
     ),
     _tool(
         "place_order", "Crea el pedido con lo que hay en el carrito. Solo después de que el cliente "
@@ -106,7 +108,7 @@ ORDER_TOOLS = [
     _tool("cancel_order", "Cancela un pedido del cliente que siga en estado nuevo.", order_number=_INT),
 ]
 
-# Solo en la web: WhatsApp no tiene tarjetas ni botones
+# WhatsApp no tiene tarjetas ni botones
 SHOW_TOOL = _tool(
     "show_to_customer",
     "Muestra bajo tu mensaje tarjetas de productos con foto y botón de agregar, y botones de respuesta rápida. Úsala al "
@@ -114,6 +116,17 @@ SHOW_TOOL = _tool(
     product_ids={"type": "array", "items": _INT, "description": "Productos por mostrar, o vacío."},
     options={"type": "array", "items": _TEXT, "description": "Hasta 4 respuestas de pocas palabras, o vacío."},
 )
+
+
+TELEGRAM_SHOW_TOOL = SHOW_TOOL | {
+    "description": "Añade a tu mensaje la lista de esos productos con su precio, y botones de respuesta rápida bajo el "
+    "teclado. Úsala cuando haya pocas respuestas posibles (p. ej. domicilio o recoger) o al recomendar unos pocos platos; "
+    "no repitas en tu texto los productos ni las opciones."
+}
+
+
+def show_tools(instance: str) -> list[dict[str, Any]]:
+    return {WEB: [SHOW_TOOL], TELEGRAM: [TELEGRAM_SHOW_TOOL]}.get(instance, [])
 
 
 async def run_tool(desk: OrderDesk, name: str, data: dict[str, Any]) -> tuple[str, bool]:

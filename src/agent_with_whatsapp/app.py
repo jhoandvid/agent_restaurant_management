@@ -22,6 +22,7 @@ from .evals import Evaluations, create_evals_router
 from .evolution import EvolutionClient, EvolutionError, WebhookEvent
 from .shop import MemoryShop, PostgresShop, create_router
 from .shop.routes import WEB_DIR
+from .telegram import TelegramClient, poll
 from .payments import create_payments_router, load_reader
 
 settings = get_settings()
@@ -87,6 +88,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         chatwoot=chatwoot,
         shop=app.state.shop,
         receipts=load_reader(settings),
+        telegram=TelegramClient(settings.telegram_bot_token) if settings.telegram_bot_token else None,
     )
     app.state.ctx = ctx
     app.state.web_chat = web_chat = webchat.WebChat(settings)
@@ -98,6 +100,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         tasks.append(asyncio.create_task(ensure_instance(evolution)))
     if settings.human_reply_minutes:
         tasks.append(asyncio.create_task(resume.watch(ctx, web_chat)))
+    if ctx.telegram:
+        tasks.append(asyncio.create_task(poll(ctx, ctx.telegram)))
     if chatwoot:
         tasks.append(asyncio.create_task(ensure_chatwoot_webhook(chatwoot)))
     if agent:
@@ -125,6 +129,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await ctx.receipts.close()
     await store.close()
     await evolution.close()
+    if ctx.telegram:
+        await ctx.telegram.close()
     await redis.aclose()
 
 
@@ -179,6 +185,18 @@ def _ctx(request: Request) -> handlers.Context:
     return request.app.state.ctx
 
 
+def _telegram_state(client: TelegramClient | None) -> str:
+    if client is None:
+        return "off"
+    return "error" if client.problem else "open" if client.username else "connecting"
+
+
+@app.get("/api/admin/telegram", dependencies=[Depends(require_api_key)])
+async def telegram_status(request: Request) -> dict[str, str]:
+    client = _ctx(request).telegram
+    return {"state": _telegram_state(client), "username": client.username if client else "", "problem": client.problem if client else ""}
+
+
 @app.get("/health")
 async def health(request: Request) -> dict[str, Any]:
     """Público y sin detalles internos."""
@@ -191,7 +209,7 @@ async def health(request: Request) -> dict[str, Any]:
         state = (await ctx.evolution.connection_state()).get("instance", {}).get("state", "unknown")
     except Exception:  # noqa: BLE001
         state = "unavailable"
-    return {"status": "ok" if redis_ok else "degraded", "redis": redis_ok, "whatsapp": state}
+    return {"status": "ok" if redis_ok else "degraded", "redis": redis_ok, "whatsapp": state, "telegram": _telegram_state(ctx.telegram)}
 
 
 @app.post("/webhook/evolution")

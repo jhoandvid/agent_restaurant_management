@@ -24,6 +24,8 @@ from .conversation import Handoff, MessageBuffer, SpamGuard, Store
 from .evolution import EvolutionClient, IncomingMessage, WebhookEvent
 from .integrations.chatwoot import ChatwootClient
 from .shop import ShopStore, extract_customer
+from .telegram import TelegramClient, TelegramError
+from .channels import TELEGRAM
 
 if TYPE_CHECKING:
     from .payments import Reader
@@ -44,6 +46,15 @@ class Context:
     agent: Agent | None = None
     chatwoot: ChatwootClient | None = None
     receipts: "Reader | None" = None  # None: los comprobantes se revisan solo a mano
+    telegram: TelegramClient | None = None
+
+    def channel(self, instance: str) -> EvolutionClient | TelegramClient:
+        """Por dónde se le escribe a un chat de esa instancia."""
+        if instance != TELEGRAM:
+            return self.evolution
+        if self.telegram is None:
+            raise TelegramError(400, "Telegram está desactivado: falta TELEGRAM_BOT_TOKEN")
+        return self.telegram
 
 
 MessageHandler = Callable[[IncomingMessage, Context], Awaitable[None]]
@@ -79,14 +90,17 @@ async def dispatch(event: WebhookEvent, ctx: Context) -> None:
     msg = IncomingMessage.from_event(event)
     if msg is None or not msg.message_id:
         return
-    # Evolution puede reintentar o enviar el mismo mensaje en dos eventos: deduplicamos
+    if msg.from_me or name == "messages.upsert":
+        await receive(msg, ctx)
+
+
+async def receive(msg: IncomingMessage, ctx: Context) -> None:
+    """Un mensaje de cualquier canal."""
+    # Evolution puede reintentar o enviar el mismo mensaje en dos eventos, y Telegram repetir los últimos: deduplicamos
     if not await ctx.redis.set(f"wa:seen:{msg.instance}:{msg.message_id}", 1, nx=True, ex=86400):
         return
-
     if msg.from_me:
         await _safe(pipeline.on_outgoing, msg, ctx)
-        return
-    if name != "messages.upsert":
         return
     for handler in _message_handlers:
         await _safe(handler, msg, ctx)

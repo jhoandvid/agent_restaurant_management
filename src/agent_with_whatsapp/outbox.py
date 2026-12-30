@@ -12,12 +12,12 @@ log = logging.getLogger(__name__)
 
 
 async def send(ctx: "Context", instance: str, chat_id: str, text: str) -> bool:
-    """Escribe como el bot en ese chat. False si WhatsApp no lo recibió."""
+    """Escribe como el bot en ese chat. False si no lo recibió."""
     msg_id = None
     try:
         if instance != WEB:
             await ctx.handoff.expect_bot_message(instance, chat_id, text)
-            res = await ctx.evolution.send_text(chat_id, text, instance=instance, delay=800)
+            res = await ctx.channel(instance).send_text(chat_id, text, instance=instance, delay=800)
             msg_id = (res.get("key") or {}).get("id") if isinstance(res, dict) else None
             if msg_id:
                 await ctx.handoff.mark_bot_message(instance, msg_id)

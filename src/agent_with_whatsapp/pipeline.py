@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from . import payments
 from .agents.base import Reply, Turn, render_message
 from .conversation.cases import bot_history, count_message, is_attended, open_case
-from .evolution.client import EvolutionError
+from .channels import TELEGRAM, ChannelError
 from .evolution.schemas import IncomingMessage
 from .shop import CustomerData, OrderDesk, OrderFilter
 from .shop.menu_pdf import menu_pdf_base64
@@ -35,7 +35,7 @@ def _ignored_chat(jid: str) -> bool:
 def is_customer_chat(msg: IncomingMessage, s: "Settings") -> bool:
     """Chat con una persona y, si hay AGENT_ALLOWED_NUMBERS, de las permitidas."""
     return not (
-        _ignored_chat(msg.remote_jid) or msg.is_group or (s.allowed_numbers and msg.number not in s.allowed_numbers)
+        _ignored_chat(msg.remote_jid) or msg.is_group or ((allowed := s.allowed(msg.instance)) and msg.number not in allowed)
     )
 
 
@@ -46,7 +46,8 @@ async def on_incoming(msg: IncomingMessage, ctx: "Context") -> None:
         return
     if msg.is_group and not s.agent_reply_groups:
         return
-    if s.allowed_numbers and msg.number not in s.allowed_numbers:
+    if (allowed := s.allowed(msg.instance)) and msg.number not in allowed:
+        log.info("[%s] %s no está entre los autorizados: se ignora", msg.instance, msg.number)
         return
     await _save_contact(msg, ctx)
     if ctx.agent is not None and not msg.is_group:  # en un grupo escriben muchos: no es saturar
@@ -81,6 +82,19 @@ async def on_outgoing(msg: IncomingMessage, ctx: "Context") -> None:
         log.info("[%s] %s: humano respondió, bot en silencio", msg.instance, msg.number)
 
 
+def desk_key(instance: str, chat_id: str, phone: str | None = None) -> str:
+    """Con qué nombre se recuerda el carrito y los datos de ese chat."""
+    return f"tg:{chat_id}" if instance == TELEGRAM else f"wa:{phone or chat_id}"
+
+
+async def _typing(ctx: "Context", instance: str, chat_id: str) -> None:
+    """«Escribiendo…» de Telegram: dura 5 segundos, así que se renueva hasta que haya respuesta."""
+    with contextlib.suppress(Exception):
+        while True:
+            await ctx.channel(instance).send_presence(chat_id, instance=instance)
+            await asyncio.sleep(4)
+
+
 async def process_batch(key: str, msgs: list[IncomingMessage], ctx: "Context") -> None:
     instance, chat_id = ctx.buffer.split_key(key)
     try:
@@ -100,26 +114,36 @@ async def process_batch(key: str, msgs: list[IncomingMessage], ctx: "Context") -
             contact_name=last.push_name, messages=msgs, history=history,
         )
         # Sin teléfono (LID) la conversación se recuerda igual, pero como no verificada
-        turn.desk = await OrderDesk.open(ctx.shop, f"wa:{last.phone or chat_id}", last.phone)
+        turn.desk = await OrderDesk.open(ctx.shop, desk_key(instance, chat_id, last.phone), last.phone)
         turn.desk.chat = (instance, chat_id)
         if last.phone:
             turn.customer = await ctx.shop.customer(last.phone)
             turn.orders = (await ctx.shop.orders(OrderFilter(phone=last.phone, limit=3))).items
+        else:
+            turn.orders = await turn.desk.orders(3)
         if last.message_id:
-            _background(ctx.evolution.mark_as_read(chat_id, last.message_id, instance=instance))
-        _background(ctx.evolution.send_presence(chat_id, "composing", delay=3000, instance=instance))
+            _background(ctx.channel(instance).mark_as_read(chat_id, last.message_id, instance=instance))
+        typing = None
+        if instance == TELEGRAM:
+            typing = asyncio.create_task(_typing(ctx, instance, chat_id))
+        else:
+            _background(ctx.evolution.send_presence(chat_id, "composing", delay=3000, instance=instance))
 
         assert ctx.agent is not None
-        reply = await payments.from_whatsapp(ctx, turn) or await ctx.agent.reply(turn)
+        try:
+            reply = await payments.from_chat(ctx, turn) or await ctx.agent.reply(turn)
+        finally:
+            if typing:
+                typing.cancel()
         if reply and reply.customer and last.phone:
             await _save_customer(last.phone, reply.customer, ctx)
         if resumed and reply and reply.text:
             reply.text = f"{apology(await ctx.store.case(instance, chat_id) is not None)}\n\n{reply.text}"
         sent_id, sent_text = await _deliver(reply, turn, ctx)
-    except EvolutionError as exc:
+    except ChannelError as exc:
         # 4xx (p. ej. número inexistente) no se arregla reintentando; 429/5xx sí
         retryable = exc.status_code == 429 or exc.status_code >= 500
-        log.error("Evolution rechazó el envío a %s (%s): %s", key, exc.status_code, exc.body)
+        log.error("El canal rechazó el envío a %s (%s): %s", key, exc.status_code, exc.body)
         await ctx.buffer.fail(key, retryable=retryable)
         return
     except Exception:
@@ -131,6 +155,8 @@ async def process_batch(key: str, msgs: list[IncomingMessage], ctx: "Context") -
     # Ya se respondió: a partir de aquí los errores no deben provocar un reenvío
     try:
         await _store_user(msgs, ctx)
+        if instance == TELEGRAM:  # no da el teléfono: el panel muestra el que dijo el cliente
+            await ctx.store.set_contact(instance, chat_id, turn.desk.memory.phone, turn.desk.memory.name)
         if sent_text:
             await ctx.store.add(instance, chat_id, "assistant", sent_text, sent_id)
         if turn.desk.off_topic and not last.is_group:
@@ -159,17 +185,18 @@ async def _deliver(reply: Reply | None, turn: Turn, ctx: "Context") -> tuple[str
                 turn.desk.products = []  # ya van en el PDF
             else:
                 log.warning("No está carta.pdf: la carta se envía escrita")
-        text = await turn.desk.with_payment(text + as_text(turn.desk), web=False)
+        text = await turn.desk.with_payment(text + as_text(turn.desk, buttons=turn.instance == TELEGRAM), web=False)
+    options = {"options": turn.desk.options} if turn.desk and turn.instance == TELEGRAM else {}
     sent_id = None
     if text:
         await ctx.handoff.expect_bot_message(turn.instance, turn.chat_id, text)
         if pdf:  # un solo mensaje, con el texto como pie: si falla, el reintento no repite nada
-            res = await ctx.evolution.send_media(
+            res = await ctx.channel(turn.instance).send_media(
                 turn.chat_id, pdf, "document", mimetype="application/pdf", caption=text, file_name="Carta.pdf",
-                instance=turn.instance,
+                instance=turn.instance, **options,
             )
         else:
-            res = await ctx.evolution.send_text(turn.chat_id, text, instance=turn.instance, delay=800)
+            res = await ctx.channel(turn.instance).send_text(turn.chat_id, text, instance=turn.instance, delay=800, **options)
         sent_id = (res or {}).get("key", {}).get("id") if isinstance(res, dict) else None
         if sent_id:
             await ctx.handoff.mark_bot_message(turn.instance, sent_id)
@@ -177,7 +204,7 @@ async def _deliver(reply: Reply | None, turn: Turn, ctx: "Context") -> tuple[str
         reason = reply.handoff_reason or "Solicitado por el agente"
         await open_case(ctx, turn.instance, turn.chat_id, reply.case_kind, reason, reply.order_number)
         log.info("[%s] %s: traspaso a humano (%s)", turn.instance, turn.number, reason)
-        if ctx.chatwoot:
+        if ctx.chatwoot and turn.instance != TELEGRAM:
             try:
                 await ctx.chatwoot.escalate(turn.number, reason, ctx.settings.chatwoot_handoff_label)
             except Exception:
@@ -185,11 +212,11 @@ async def _deliver(reply: Reply | None, turn: Turn, ctx: "Context") -> tuple[str
     return sent_id, text
 
 
-def as_text(desk: OrderDesk) -> str:
-    """WhatsApp no tiene las tarjetas ni los botones de la web: van escritos."""
+def as_text(desk: OrderDesk, buttons: bool = False) -> str:
+    """WhatsApp no tiene las tarjetas ni los botones de la web: van escritos. Telegram sí tiene botones."""
     parts = [f"• {p.name}: ${p.price:,}".replace(",", ".") for p in desk.products]
     text = "\n\n" + "\n".join(parts) if parts else ""
-    return text + ("\n\nPuedes responder: " + " / ".join(desk.options) if desk.options else "")
+    return text + ("\n\nPuedes responder: " + " / ".join(desk.options) if desk.options and not buttons else "")
 
 
 async def _send_generic_fallback(instance: str, chat_id: str, ctx: "Context") -> None:
@@ -197,7 +224,7 @@ async def _send_generic_fallback(instance: str, chat_id: str, ctx: "Context") ->
     text = ctx.settings.agent_generic_message
     try:
         await ctx.handoff.expect_bot_message(instance, chat_id, text)
-        res = await ctx.evolution.send_text(chat_id, text, instance=instance)
+        res = await ctx.channel(instance).send_text(chat_id, text, instance=instance)
         if isinstance(res, dict) and (msg_id := res.get("key", {}).get("id")):
             await ctx.handoff.mark_bot_message(instance, msg_id)
         await ctx.store.add(instance, chat_id, "assistant", text, None)

@@ -70,7 +70,7 @@ export function MyOrdersPage() {
                 <ul className="my-orders">{past.map((o) => <OrderCard key={o.id} order={o} />)}</ul>
               </>
             )}
-            <p className="muted my-orders-note">Aquí ves los pedidos hechos desde este navegador. Si pediste por WhatsApp, pregúntanos por ese chat.</p>
+            <p className="muted my-orders-note">Aquí ves los pedidos hechos desde este navegador. Si pediste por Telegram o WhatsApp, pregúntanos por ese chat.</p>
           </>
         )}
       </main>

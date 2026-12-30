@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { admin } from "../api";
 import { ErrorText, Pager } from "../components/ui";
-import { CASE_LABEL, STATE_LABEL, contactName, readable, times, waiting } from "../format";
+import { CASE_LABEL, CHANNEL_LABEL, STATE_LABEL, contactName, readable, times, waiting } from "../format";
 import type { Conversation, ConversationPage, ConversationState } from "../types";
 import { PageTitle } from "./AdminLayout";
 import { ConversationView } from "./ConversationView";
@@ -93,7 +93,7 @@ export function ConversationsPage() {
                   >
                     <span className="chat-row-head">
                       <strong>{contactName(c)}</strong>
-                      <small className="muted">{c.web ? "Web" : "WhatsApp"}</small>
+                      <small className="muted">{c.web ? "Web" : CHANNEL_LABEL[c.channel]}</small>
                     </span>
                     {(c.state !== "normal" || c.pause) && (
                       <span className="chat-row-tags">

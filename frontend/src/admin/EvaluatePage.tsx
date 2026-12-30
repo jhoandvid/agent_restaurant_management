@@ -4,11 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { admin } from "../api";
 import { ErrorText } from "../components/ui";
-import { readable, when } from "../format";
-import type { EvalResult, EvalRun, Evals } from "../types";
+import { CHANNEL_LABEL, readable, when } from "../format";
+import type { EvalChannel, EvalResult, EvalRun, Evals } from "../types";
 import { PageTitle } from "./AdminLayout";
 
-const CHANNEL = { whatsapp: "WhatsApp", web: "Chat web" };
 const STATUS = { waiting: "En espera", talking: "Conversando", judging: "El juez está leyendo", error: "Falló", stopped: "Detenida" };
 const AUTHOR = { user: "Cliente simulado", assistant: "Bot" };
 const score = (value: number) => value.toLocaleString("es-CO", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -16,7 +15,7 @@ const score = (value: number) => value.toLocaleString("es-CO", { minimumFraction
 export function EvaluatePage() {
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const [channel, setChannel] = useState<"whatsapp" | "web" | null>(null);
+  const [channel, setChannel] = useState<EvalChannel | null>(null);
   const [skipped, setSkipped] = useState<string[]>([]);
   const overview = useQuery({
     queryKey: ["admin", "evals"], queryFn: () => admin<Evals>("/evals"),
@@ -66,7 +65,7 @@ export function EvaluatePage() {
           <fieldset className="chips eval-group">
             <legend>Qué bot probar</legend>
             {data.channels.map((c) => (
-              <button key={c.id} type="button" aria-pressed={target === c.id} disabled={busy} onClick={() => setChannel(c.id)}>{CHANNEL[c.id]} <span>{c.agent}</span></button>
+              <button key={c.id} type="button" aria-pressed={target === c.id} disabled={busy} onClick={() => setChannel(c.id)}>{CHANNEL_LABEL[c.id]} <span>{c.agent}</span></button>
             ))}
           </fieldset>
           <fieldset className="chips eval-group">
@@ -97,7 +96,7 @@ export function EvaluatePage() {
           <select value={runId ?? ""} onChange={(e) => go({ prueba: e.target.value, cliente: "" })}>
             {data.runs.map((r) => (
               <option key={r.id} value={r.id}>
-                {when(r.created_at)} · {CHANNEL[r.channel]} ({r.agent}) · {r.status === "running" ? "en curso" : r.average === null ? "sin calificar" : `${score(r.average)} de 5, ${r.passed} de ${r.total} aprobadas`}
+                {when(r.created_at)} · {CHANNEL_LABEL[r.channel]} ({r.agent}) · {r.status === "running" ? "en curso" : r.average === null ? "sin calificar" : `${score(r.average)} de 5, ${r.passed} de ${r.total} aprobadas`}
               </option>
             ))}
           </select>
@@ -185,7 +184,7 @@ function Detail({ result: r, onClose }: { result: EvalResult; onClose: () => voi
           line.role === "system" ? <p key={i} className="muted eval-event">{line.text}</p> : (
             <div key={i} className={`message ${line.role}`}>
               <small className="muted">{AUTHOR[line.role]}</small>
-              <p className="bubble">{line.role === "user" ? readable(line.text).replace(": ábrelo en WhatsApp", "") : line.text}</p>
+              <p className="bubble">{line.role === "user" ? readable(line.text) : line.text}</p>
             </div>
           ))}
       </div>

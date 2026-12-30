@@ -71,7 +71,9 @@ def create_evals_router(require_api_key: Callable[..., None], evals: Evaluations
 
     def agents(request: Request) -> dict[Channel, Agent]:
         web = getattr(request.app.state, "web_chat", None)
-        found: dict[Channel, Agent | None] = {"whatsapp": request.app.state.ctx.agent, "web": web.agent if web else None}
+        ctx = request.app.state.ctx
+        chat: Channel = "telegram" if ctx.telegram else "whatsapp"  # el agente es el mismo en los dos
+        found: dict[Channel, Agent | None] = {chat: ctx.agent, "web": web.agent if web else None}
         return {k: a for k, a in found.items() if a is not None}
 
     def problem(request: Request) -> str:

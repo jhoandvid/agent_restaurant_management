@@ -79,14 +79,15 @@ export const STATE_LABEL: Record<ConversationState, string> = {
 };
 export const PAUSE_LABEL = { flood: "Demasiados mensajes seguidos", off_topic: "Insiste en temas ajenos al restaurante" };
 export const times = (n: number) => `${n} ${n === 1 ? "vez" : "veces"}`;
-export const contactName = (c: Conversation) => c.name || c.phone || (c.web ? "Cliente de la web" : "Cliente de WhatsApp");
+export const CHANNEL_LABEL = { web: "Chat web", telegram: "Telegram", whatsapp: "WhatsApp" };
+export const contactName = (c: Conversation) => c.name || c.phone || (c.web ? "Cliente de la web" : `Cliente de ${CHANNEL_LABEL[c.channel]}`);
 
 const ATTACHMENT: Record<string, string> = {
   audioMessage: "Audio", imageMessage: "Foto", videoMessage: "Video", stickerMessage: "Sticker", documentMessage: "Documento",
   locationMessage: "Ubicación", contactMessage: "Contacto",
 };
 /** Los adjuntos sin texto se guardan como [audioMessage]. */
-export const readable = (text: string) => text.replace(/^\[(\w+)\]$/gm, (all, type) => (ATTACHMENT[type] ? `[${ATTACHMENT[type]}: ábrelo en WhatsApp]` : all));
+export const readable = (text: string, hint = "") => text.replace(/^\[(\w+)\]$/gm, (all, type) => (ATTACHMENT[type] ? `[${ATTACHMENT[type]}${hint}]` : all));
 
 export function waiting(iso: string): string {
   const minutes = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60_000));

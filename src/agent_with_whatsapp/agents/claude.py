@@ -7,8 +7,8 @@ from typing import Any
 import anthropic
 
 from ..config import Settings
-from .base import WEB, HistoryItem, Reply, Turn
-from .order_tools import ORDER_GUIDE, ORDER_TOOLS, SHOW_TOOL, customer_card, run_tool
+from .base import HistoryItem, Reply, Turn
+from .order_tools import ORDER_GUIDE, ORDER_TOOLS, customer_card, run_tool, show_tools
 
 log = logging.getLogger(__name__)
 
@@ -68,7 +68,7 @@ class ClaudeAgent:
     async def reply(self, turn: Turn) -> Reply | None:
         desk = turn.desk
         messages = build_messages(turn, await customer_card(desk) if desk else "")
-        tools = [*(ORDER_TOOLS if desk else []), TRANSFER_TOOL, *([SHOW_TOOL] if turn.instance == WEB else [])]
+        tools = [*(ORDER_TOOLS if desk else []), TRANSFER_TOOL, *show_tools(turn.instance)]
         text: str | None = None
         for _ in range(MAX_STEPS):
             response = await self.client.beta.messages.create(

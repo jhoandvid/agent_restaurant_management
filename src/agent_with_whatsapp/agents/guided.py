@@ -299,7 +299,7 @@ class GuidedAgent:
             return "¿A nombre de quién va el pedido?"
         if not m.phone:
             m.step = "phone"
-            return "¿Y a qué número de WhatsApp te escribimos?"
+            return "¿Y a qué número de celular te contactamos?"
         m.step, cart = "confirm", await desk.quote()
         desk.options = ["Confirmar pedido", "Cambiar algo"]
         where = f"Domicilio: {m.address}" if m.delivery == "domicilio" else "Recoges en el local"

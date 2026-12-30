@@ -8,7 +8,7 @@ import { PageTitle } from "./AdminLayout";
 
 const READER = {
   api: "El sistema lee cada comprobante y le avisa al cliente si el valor o quien recibe no coinciden. Tú confirmas que el dinero llegó.",
-  personal: "Modo de prueba: los comprobantes se leen con tu suscripción de Claude solo en localhost o desde tu número. Los demás los comparas tú.",
+  personal: "Modo de prueba: los comprobantes se leen con tu suscripción de Claude solo en localhost o desde tu propio chat. Los demás los comparas tú.",
   "": "La lectura automática está apagada: falta ANTHROPIC_API_KEY en .env. Los comprobantes se reciben igual y los comparas tú.",
 };
 const EMPTY: Account = { method: "", number: "", holder: "" };
@@ -61,7 +61,7 @@ function Settings({ saved }: { saved: PaymentSettings }) {
       <label>Indicaciones (opcional)<textarea rows={2} maxLength={300} placeholder="Escribe tu número de pedido en la descripción" value={instructions} onChange={(e) => { save.reset(); setInstructions(e.target.value); }} /></label>
       <p className="note">
         {READER[saved.reader]}
-        {saved.reader === "personal" && !saved.reads_own_whatsapp && " Para probar por WhatsApp, pon solo tu número en AGENT_ALLOWED_NUMBERS."}
+        {saved.reader === "personal" && !saved.reads_own_chat && " Para probar por chat, pon solo tu id en TELEGRAM_ALLOWED_IDS o tu número en AGENT_ALLOWED_NUMBERS."}
       </p>
       <ErrorText error={save.error} />
       {save.isSuccess && <p role="status">Cambios guardados.</p>}

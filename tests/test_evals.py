@@ -86,6 +86,16 @@ async def test_whole_order_without_touching_the_real_shop(evals, channel):
     assert page["running"] is None and (page["runs"][0]["passed"], page["runs"][0]["average"]) == (1, 5.0)
 
 
+async def test_telegram_takes_the_place_of_whatsapp(evals):
+    evals.ctx.telegram = object()
+    evals.use([*ORDER[:-1], "3001112202", "confirmo"])
+    run = await finished(evals, await start(evals, channel="telegram"))
+    lines = [line["text"] for line in run["results"][0]["lines"]]
+    assert any("Se creó el pedido #1" in t for t in lines) and any(t.startswith("Botones: Domicilio") for t in lines)
+    channels = (await evals.staff.get(URL, headers=ADMIN)).json()["channels"]
+    assert [c["id"] for c in channels] == ["telegram", "web"]
+
+
 async def test_handoff_ends_the_talk_and_the_late_order_exists(evals):
     llm = evals.use(["mi pedido no me ha llegado", "¿hola?"])
     run = await finished(evals, await start(evals, "rodrigo"))

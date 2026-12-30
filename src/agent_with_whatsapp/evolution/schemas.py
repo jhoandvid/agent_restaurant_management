@@ -6,6 +6,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..channels import TELEGRAM
+
 
 class WebhookEvent(BaseModel):
     """Envoltorio que Evolution envía en cada webhook."""
@@ -46,8 +48,8 @@ class IncomingMessage(BaseModel):
 
     @property
     def phone(self) -> str | None:
-        """Teléfono real del cliente. WhatsApp a veces solo da un id interno (LID), que no es un teléfono."""
-        if self.is_group or self.remote_jid == f"{self.number}@lid":
+        """Teléfono real del cliente. WhatsApp a veces solo da un id interno (LID), que no es un teléfono. Telegram nunca lo da."""
+        if self.is_group or self.instance == TELEGRAM or self.remote_jid == f"{self.number}@lid":
             return None
         number = self.number.split(":")[0]  # "57300…:12" = dispositivo vinculado
         return number if re.fullmatch(r"[0-9]{7,15}", number) else None

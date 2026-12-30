@@ -4,12 +4,11 @@ from typing import Any
 
 import httpx
 
+from ..channels import ChannelError
 
-class EvolutionError(Exception):
-    def __init__(self, status_code: int, body: Any):
-        super().__init__(f"Evolution API error {status_code}: {body}")
-        self.status_code = status_code
-        self.body = body
+
+class EvolutionError(ChannelError):
+    pass
 
 
 class EvolutionClient:

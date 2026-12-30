@@ -3,6 +3,8 @@ from functools import lru_cache
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .channels import TELEGRAM
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -13,6 +15,12 @@ class Settings(BaseSettings):
     evolution_instance: str = "main"
     # Crea la instancia EVOLUTION_INSTANCE al arrancar la app si no existe
     auto_create_instance: bool = True
+
+    # ---------------- Telegram ----------------
+    # Token de @BotFather. Vacío = canal desactivado
+    telegram_bot_token: str = Field(default="", repr=False)
+    # Si se define, el bot SOLO responde a estos usuarios (ids separados por coma; salen en los logs al escribirle)
+    telegram_allowed_ids: str = ""
 
     # ---------------- Seguridad (obligatorias) ----------------
     webhook_secret: str = Field(min_length=24)
@@ -86,6 +94,14 @@ class Settings(BaseSettings):
     @property
     def allowed_numbers(self) -> set[str]:
         return {n.strip().lstrip("+") for n in self.agent_allowed_numbers.split(",") if n.strip()}
+
+    @property
+    def telegram_ids(self) -> set[str]:
+        return {n.strip() for n in self.telegram_allowed_ids.split(",") if n.strip()}
+
+    def allowed(self, instance: str) -> set[str]:
+        """A quiénes responde el bot en ese canal; vacío = a todos."""
+        return self.telegram_ids if instance == TELEGRAM else self.allowed_numbers
 
     @property
     def chatwoot_enabled(self) -> bool:

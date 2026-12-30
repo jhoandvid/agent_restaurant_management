@@ -32,14 +32,14 @@ el enlace. Es un archivo fijo: si cambias precios en el panel, reemplázalo y ej
 
 ## Encender o apagar el bot
 
-En `/panel/configuracion`. Vale para WhatsApp y el chat web, y se conserva al reiniciar. Apagado, los mensajes entran igual
+En `/panel/configuracion`. Vale para Telegram, WhatsApp y el chat web, y se conserva al reiniciar. Apagado, los mensajes entran igual
 y quien espera respuesta sale en rojo en `/panel/conversaciones` hasta que alguien conteste o lo marque resuelto. Los
 comprobantes que lleguen por WhatsApp tampoco se leen solos. Al encenderlo, el bot contesta cuando el cliente vuelva a
 escribir. Si hay `AGENT_ALLOWED_NUMBERS`, solo entran los mensajes de esos números, también con el bot apagado.
 
 ## Evaluar al bot
 
-En `/panel/evaluar`, el botón **Probar el bot** pone a clientes simulados a conversar con el agente real de WhatsApp o de la web.
+En `/panel/evaluar`, el botón **Probar el bot** pone a clientes simulados a conversar con el agente real de Telegram (o WhatsApp, si Telegram no está configurado) o de la web.
 Un juez califica de 1 a 5 si resolvió, si los datos son correctos, el tono, la agilidad y los límites. Aprueba con promedio
 de 4 o más y nada por debajo de 3. Corre en una tienda en memoria con tu carta: no envía mensajes ni crea pedidos.
 
@@ -74,6 +74,8 @@ make web       # compila; solo hace falta si corres la app fuera de docker
 | GET | `/api/admin/conversations/{instance}/{chat_id}` | Mensajes, caso y pedidos |
 | POST | `/api/admin/conversations/{instance}/{chat_id}/messages` | Responder al cliente: `{"text": "…"}`. También `/take` (callar al bot) y `/resolve` |
 | GET / PUT | `/api/admin/bot-settings` | Ver / cambiar el interruptor del bot: `{"enabled": false}` |
+| GET | `/api/admin/telegram` | Si Telegram está conectado y con qué usuario |
+| GET | `/api/admin/conversations/{instance}/{chat_id}/file?id=…` | Adjunto de un chat de Telegram |
 | GET / POST | `/api/admin/evals` | Clientes, canales e historial / empezar: `{"channel": "whatsapp", "scenarios": ["kevin"]}`. También `/{id}` y `POST /stop` |
 | GET | `/api/admin/orders` | Pedidos, del más reciente al más antiguo. Filtros: `status` (repetible), `q`, `phone` (exacto), `since`, `limit` (máx. 100), `offset` |
 | GET | `/api/admin/summary?since=2026-01-01T00:00:00Z` | Pedidos activos y ventas desde una fecha (sin cancelados) |

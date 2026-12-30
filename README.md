@@ -59,6 +59,7 @@ Todos los puertos escuchan solo en `127.0.0.1`.
 ## Documentación
 
 - [docs/web.md](docs/web.md): carta web, panel de pedidos y productos, y su API.
+- [docs/telegram.md](docs/telegram.md): conectar un bot de Telegram.
 - [docs/agentes.md](docs/agentes.md): conectar agentes, memoria, agrupación de mensajes, traspaso a humanos.
 - [docs/instancias.md](docs/instancias.md): instancias, QR y recuperación.
 - [docs/chatwoot.md](docs/chatwoot.md): puesta en marcha de Chatwoot (local).

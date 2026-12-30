@@ -40,7 +40,7 @@ export function CustomersPage() {
     <>
       <PageTitle>Clientes</PageTitle>
       <h1>Clientes</h1>
-      <p className="muted">Se crean solos con cada mensaje de WhatsApp o pedido de la web.</p>
+      <p className="muted">Se crean solos con cada mensaje de WhatsApp y con cada pedido.</p>
       <div className="toolbar">
         <div className="search">
           <Search size={18} aria-hidden />
@@ -51,7 +51,7 @@ export function CustomersPage() {
       {isPending && <div className="panel-box skeleton table-skeleton" role="status" aria-label="Cargando clientes" />}
       {data && !customers.length && (
         <div className="panel-box empty-state">
-          <p>{q ? "Ningún cliente coincide con la búsqueda." : "Todavía no hay clientes. Aparecerán aquí cuando alguien escriba por WhatsApp o haga un pedido."}</p>
+          <p>{q ? "Ningún cliente coincide con la búsqueda." : "Todavía no hay clientes. Aparecerán aquí cuando alguien haga un pedido."}</p>
         </div>
       )}
       {customers.length > 0 && (

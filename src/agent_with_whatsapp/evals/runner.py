@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from ..agents import Agent
 from ..agents.base import WEB, HistoryItem, Turn
 from ..agents.claude import system_prompt
+from ..channels import TELEGRAM
 from ..evolution.schemas import IncomingMessage
 from ..llm import LLM, load_llm
 from ..pipeline import as_text
@@ -34,7 +35,7 @@ PARALLEL = 3
 KEEP = 20  # evaluaciones guardadas
 TTL = 30 * 86400
 PHONE = "573000000000"
-Channel = Literal["whatsapp", "web"]
+Channel = Literal["telegram", "whatsapp", "web"]
 
 CRITERIA = {
     "resolvio": "Resolvió lo que el cliente necesitaba (el pedido quedó bien, o llegó a la persona correcta)",
@@ -289,7 +290,7 @@ class Conversation:
 
     def __init__(self, ctx: "Context", agent: Agent, channel: Channel, shop: MemoryShop, phone: str) -> None:
         self.settings, self.agent, self.channel, self.shop, self.phone = ctx.settings, agent, channel, shop, phone
-        self.instance = WEB if channel == "web" else ctx.settings.evolution_instance
+        self.instance = {"web": WEB, "telegram": TELEGRAM}.get(channel, ctx.settings.evolution_instance)
         self.key = f"eval:{uuid.uuid4().hex}"
         self.history: list[HistoryItem] = []
         self.handed_off = False
@@ -297,8 +298,8 @@ class Conversation:
     @classmethod
     async def open(cls, ctx: "Context", agent: Agent, channel: Channel, scenario: Scenario) -> "Conversation":
         shop = MemoryShop(await ctx.shop.products(only_available=True))
-        # El agente personal solo contesta al número de su dueño
-        allowed = ctx.settings.allowed_numbers
+        # El agente personal solo le contesta a su dueño
+        allowed = ctx.settings.allowed(TELEGRAM if channel == "telegram" else "")
         chat = cls(ctx, agent, channel, shop, next(iter(allowed)) if len(allowed) == 1 else PHONE)
         if scenario.late_order:
             await chat._late_order(scenario.name)
@@ -323,7 +324,7 @@ class Conversation:
         await (await self._desk()).remember(order)
 
     async def _desk(self) -> OrderDesk:
-        return await OrderDesk.open(self.shop, self.key, None if self.channel == "web" else self.phone)
+        return await OrderDesk.open(self.shop, self.key, self.phone if self.channel == "whatsapp" else None)
 
     async def say(self, text: str) -> tuple[str, str]:
         """(respuesta, lo que además pasó en pantalla). Arma la respuesta igual que cada canal."""
@@ -335,7 +336,7 @@ class Conversation:
             instance=self.instance, chat_id=self.key, number=number, contact_name=None, messages=[message],
             history=self.history[-self.settings.agent_history_limit:],
         )
-        if not web:
+        if self.channel == "whatsapp":
             await self.shop.customer_wrote(self.phone, "", extract_customer(text))
             turn.customer = await self.shop.customer(self.phone)
         turn.desk = desk = await self._desk()
@@ -350,12 +351,11 @@ class Conversation:
             notes.append("Adjunta la carta en PDF")
             desk.products = []
         if not web:
-            answer += as_text(desk)
-        else:
-            if desk.products:
-                notes.append("Muestra tarjetas: " + ", ".join(f"{p.name} {money(p.price)}" for p in desk.products))
-            if desk.options:
-                notes.append("Botones: " + " | ".join(desk.options))
+            answer += as_text(desk, buttons=self.channel == "telegram")
+        if web and desk.products:
+            notes.append("Muestra tarjetas: " + ", ".join(f"{p.name} {money(p.price)}" for p in desk.products))
+        if self.channel != "whatsapp" and desk.options:
+            notes.append("Botones: " + " | ".join(desk.options))
         answer = await desk.with_payment(answer, web=web)
         await desk.commit()
         self.history.append(HistoryItem("assistant", answer, datetime.now(UTC)))
