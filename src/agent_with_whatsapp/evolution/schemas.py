@@ -105,6 +105,9 @@ _MEDIA_KEYS = ("imageMessage", "videoMessage", "audioMessage", "documentMessage"
 def extract_text(message: dict[str, Any]) -> str | None:
     if not message:
         return None
+    # WhatsApp envuelve los documentos que llevan texto
+    if wrapped := (message.get("documentWithCaptionMessage") or {}).get("message"):
+        return extract_text(wrapped)
     if text := message.get("conversation"):
         return text
     if ext := message.get("extendedTextMessage"):

@@ -44,13 +44,17 @@ TRANSFER_TOOL: dict[str, Any] = {
 MAX_STEPS = 10  # llamadas al modelo por turno
 
 
+def system_prompt(settings: Settings) -> str:
+    path = Path(settings.agent_system_prompt_file)
+    prompt = path.read_text(encoding="utf-8").strip() if path.is_file() else DEFAULT_SYSTEM_PROMPT
+    return f"Restaurante: {settings.restaurant_name}\n\n{prompt}\n\n{ORDER_GUIDE}"
+
+
 class ClaudeAgent:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key or None)
-        path = Path(settings.agent_system_prompt_file)
-        prompt = path.read_text(encoding="utf-8").strip() if path.is_file() else DEFAULT_SYSTEM_PROMPT
-        self.system_prompt = f"Restaurante: {settings.restaurant_name}\n\n{prompt}\n\n{ORDER_GUIDE}"
+        self.system_prompt = system_prompt(settings)
 
     async def close(self) -> None:
         await self.client.close()

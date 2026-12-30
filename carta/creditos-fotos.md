@@ -1,0 +1,55 @@
+# Origen de las fotos de la carta
+
+Wikimedia Commons, recortadas. Registro interno: no se muestra en la web ni en el PDF. Las licencias CC BY y
+CC BY-SA exigen citar al autor al publicarlas; las CC0 y de dominio público, no.
+
+- Pandebono: «Pandebono 2», El Mono Español, CC BY-SA 4.0
+- Almojábana: «Galguerías II», Miguel Vaca, CC BY 2.0
+- Buñuelo: «Buñuelos Colombianos», John Alexis Guerra Gómez, CC BY-SA 2.0
+- Pan de yuca: «Pandeyuca-colombiano», Ahoraes, CC BY-SA 4.0
+- Roscón de bocadillo: «Roscón de bocadillo o guayaba», Patricia J. Jaramillo, CC BY-SA 4.0
+- Croissant: «Two croissants on a plate», Scott Dexter, CC BY-SA 2.0
+- Croissant de chocolate: «Pain au Chocolat on a plate», TorbeyCharbel, CC BY 4.0
+- Croissant de almendras: «Croissant Almond», Bajinra, CC0
+- Pastel de pollo: «Pastel de pollo listo para consumir», Juan Gonzalo Angel Retrepo, CC BY 3.0
+- Tamal: «Tamal tolimense abierto», JOAN, CC BY-SA 4.0
+- Huevos pericos: «Huevos pericos», Bertahan Luxing, CC BY 2.0
+- Changua: «Changua 1», Caldobasico, CC BY-SA 4.0
+- Caldo de costilla: «Caldo de costilla Paisa», Xemenendura, CC BY-SA 4.0
+- Omelette: «Breakfast Plate with Omelette and Bread», Uthman salma, CC BY 4.0
+- Porción de fruta: «A Northern Nigeria fruit salad 1», Hajjare, CC BY-SA 4.0
+- Empanada: «Colombian empanadas with ají», Huhorihe2, CC BY-SA 4.0
+- Porción de patacones: «Patacones de Panamá», ProtoplasmaKid, CC BY-SA 4.0
+- Chicharrón: «Chicharrón en La Gloria de Gloria», Futbolero, CC BY-SA 4.0
+- Salchipapa sencilla: «Salchipapas 20240708», Josefito123, CC0
+- Hamburguesa en combo: «Homemade hamburger with french fries in Argentina», Horacio Cambeiro, CC BY-SA 3.0
+- Sándwich de jamón y queso: «Ham & cheese toasted sandwich», Andy Li, CC0
+- Ajiaco con pollo: «Ajiaco», Mauricio Giraldo, CC BY-SA 2.0
+- Mondongo: «Sopa de mondongo del Chocolos», Dtarazona, CC BY-SA 3.0
+- Sancocho de tres carnes: «Sancocho 1», Caldobasico, CC BY-SA 4.0
+- Fríjoles con garra: «Frijoles con chicharrones - Medellín», José Luiz, CC BY-SA 4.0
+- Bandeja paisa: «Bandeja paisa 30062011», Dtarazona, CC BY-SA 3.0
+- Arroz con pollo: «Arroz con Pollo», Linalymon, CC BY-SA 4.0
+- Churrasco: «Mmm... Grilled steak for the win», jeffreyw, CC BY 2.0
+- Costillas de cerdo ahumadas: «Pork ribs, fries, sauce and salads», Mathobelah, CC BY-SA 4.0
+- Chuleta valluna: «Chuleta Valluna - Colombiana», Makike.cortes, CC BY-SA 3.0
+- Pechuga a la plancha: «Grilled chicken breast, Santo Domingo, La Palma», Gerda Arendt, CC0
+- Pollo asado: «Presas de pollo asado, Encarnación», Horacio Cambeiro, CC BY-SA 3.0
+- Mojarra frita: «Arroz con coco, pescado frito y patacones», ProtoplasmaKid, CC BY-SA 4.0
+- Cazuela de mariscos: «Cazuela de mariscos 0», Xemenendura, CC BY-SA 4.0
+- Arroz con camarones: «Arroz con camarones-Palomino», ADRYGIL, CC BY-SA 4.0
+- Milhoja: «Milhojas (dos cremas)», Tamorlan, CC BY-SA 3.0
+- Dona de chocolate: «Homemade Chocolate Donuts», Nicole Cuncolim, CC0
+- Arroz con leche: «Arroz con leche espolvoreado con canela», Juan Emilio Prades Bel, CC BY-SA 4.0
+- Cheesecake de mora: «German cheesecake with blackberries», Biskuit, CC BY-SA 2.0
+- Postre de maracuyá: «Mousse de maracujá», Melsj, CC BY-SA 4.0
+- Copa de helado: «Ice Cream Sundae», Zechariah Judy, CC BY 2.0
+- Chocolate santafereño: «Chocolate santafereño», Marcelo Träsel, CC BY-SA 2.0
+- Café americano: «A small cup of coffee», Julius Schorzman, CC BY-SA 2.0
+- Café con leche: «Un café con leche», Estela Parra Estrada, CC BY 3.0
+- Cappuccino: «Cup of coffee with latte art 2016», Abdulrohmatt, CC BY-SA 4.0
+- Jugo de naranja: «Orange juice 1 edit1», USDA / Arad, Dominio público
+- Limonada de coco: «Limonada de coco», Caldobasico, CC BY-SA 4.0
+- Limonada natural: «Lemonade pitcher and glass», Grandmaster Huon, CC0
+- Té frío de la casa: «Iced Tea with Lemon», Pokemonprime, CC BY 4.0
+- Malteada: «Chocolate milkshake», Hegde Neha, CC BY-SA 4.0

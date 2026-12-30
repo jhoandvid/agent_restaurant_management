@@ -102,6 +102,7 @@ textarea { resize: vertical; }
 .dish h3 { margin: 12px 0 2px; font-size: 1.12rem; }
 .dish-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: auto; padding-top: 12px; }
 .dish-foot strong { font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+.store-foot { margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--line); font-size: .94rem; }
 .mobile-cart { display: none; }
 .store .tracking { max-width: 560px; padding-inline: 16px; }
 .back { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-weight: 600; margin-bottom: 16px; }

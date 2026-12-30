@@ -18,6 +18,14 @@ El nombre que ven los clientes se cambia con `RESTAURANT_NAME`.
 La primera vez se carga una carta de ejemplo (productos y precios inventados): cámbiala en `/panel`.
 Los precios son enteros en pesos colombianos.
 
+**Carta de la panadería.** `carta/carta.json` tiene 50 productos y sus fotos están en `frontend/public/static/menu/`.
+Se carga con `make restart-app` (publica las fotos) y luego `make carta`, que crea los que falten y marca como agotados
+los de ejemplo. No modifica los productos que ya existen: los cambios se hacen en `/panel/productos`.
+El origen y la licencia de cada foto están en `carta/creditos-fotos.md`.
+
+**Carta en PDF.** Si el cliente pide el menú, WhatsApp le envía `frontend/public/static/carta.pdf` y el chat web le muestra
+el enlace. Es un archivo fijo: si cambias precios en el panel, reemplázalo y ejecuta `make restart-app`.
+
 ## Desarrollo
 
 ```bash
@@ -71,6 +79,7 @@ pide los datos que falten, confirma, y luego sirve para ver, repetir o cancelar 
 | `auto` (por defecto) | Claude si hay `ANTHROPIC_API_KEY`; si no, el guiado |
 | `guided` | Preguntas y botones, sin IA ni costo. Entiende frases como "2 hamburguesas y una limonada" |
 | `claude` | Conversación libre. Si falla o se llega a `WEB_CHAT_DAILY_LIMIT`, sigue el guiado |
+| `personal` | Claude con tu suscripción (`CLAUDE_CODE_OAUTH_TOKEN`, de `claude setup-token`). Solo para probar tú: fuera de `localhost` responde el guiado |
 | `none` | Sin chat |
 
 **Sesión.** Una cookie `HttpOnly` identifica al navegador durante 180 días. Con ella se recuerdan nombre, teléfono,

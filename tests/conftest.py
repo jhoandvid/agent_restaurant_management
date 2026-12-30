@@ -7,7 +7,9 @@ os.environ.update(
     APP_API_KEY="test-app-api-key-0123456789abc",
     DATABASE_URL="",
     AGENT="none",
+    WEB_AGENT="auto",
     ANTHROPIC_API_KEY="",
+    CLAUDE_CODE_OAUTH_TOKEN="",
     CHATWOOT_ACCOUNT_ID="",
     CHATWOOT_API_TOKEN="",
 )
@@ -36,6 +38,12 @@ class FakeEvolution:
     async def send_text(self, number: str, text: str, instance: str | None = None, **kw: Any) -> dict:
         self.counter += 1
         self.sent.append({"number": number, "text": text, "instance": instance})
+        return {"key": {"id": f"BOT{self.counter}", "remoteJid": number, "fromMe": True}}
+
+    async def send_media(self, number: str, media: str, mediatype: str = "image", *, caption: str = "",
+                         file_name: str | None = None, instance: str | None = None, **kw: Any) -> dict:
+        self.counter += 1
+        self.sent.append({"number": number, "text": caption, "instance": instance, "file": file_name, "media": media})
         return {"key": {"id": f"BOT{self.counter}", "remoteJid": number, "fromMe": True}}
 
     async def mark_as_read(self, *a: Any, **kw: Any) -> None: ...

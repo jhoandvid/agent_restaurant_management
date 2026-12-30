@@ -112,6 +112,9 @@ export function StorePage() {
             </div>
           </section>
         ))}
+        <footer className="store-foot muted">
+          <p>Pregunta por ingredientes y alérgenos antes de ordenar. Las fotos son ilustrativas.</p>
+        </footer>
       </main>
       {count > 0 && (
         <button type="button" className="button primary mobile-cart" onClick={() => setOpen(true)}>

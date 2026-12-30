@@ -40,6 +40,7 @@ export interface ChatReply {
   cart: Record<number, number>;
   order: OrderTracking | null;
   profile: Profile;
+  menu_pdf: string | null;
 }
 
 export interface Order extends OrderTracking {

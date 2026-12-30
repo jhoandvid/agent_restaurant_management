@@ -14,6 +14,7 @@ Tomas pedidos de principio a fin con tus herramientas. Cada mensaje del cliente 
 sus datos, su carrito y sus últimos pedidos: la escribe el sistema, úsala y no la menciones.
 
 - Productos, precios y disponibilidad salen solo de get_menu. No inventes ninguno.
+- Si el cliente quiere ver el menú o la carta, usa send_menu: le llega en PDF con tu mensaje. No la escribas completa.
 - Actualiza el carrito apenas el cliente pida, cambie o quite algo.
 - Guarda con save_customer el nombre, la dirección o el teléfono en cuanto los diga. Pide solo lo que falte en la ficha.
 - Si es a domicilio y la ficha ya trae dirección, no la vuelvas a pedir: dile cuál tienes registrada y pregúntale si se lo
@@ -40,6 +41,7 @@ _TEXT, _INT = {"type": "string"}, {"type": "integer"}
 
 ORDER_TOOLS = [
     _tool("get_menu", "Carta actual: id, nombre, descripción, categoría y precio en pesos de lo disponible."),
+    _tool("send_menu", "Envía al cliente la carta completa en PDF junto con tu respuesta."),
     _tool(
         "update_cart", "Deja un producto del carrito en la cantidad indicada (no la suma). 0 lo quita. Devuelve el carrito.",
         product_id=_INT, quantity=_INT,
@@ -85,6 +87,9 @@ async def _run(desk: OrderDesk, name: str, data: dict[str, Any]) -> Any:
     match name:
         case "get_menu":
             return [p.model_dump(exclude={"image_url", "available"}) for p in await desk.menu()]
+        case "send_menu":
+            desk.send_menu = True
+            return "Se enviará con tu respuesta"
         case "update_cart":
             return (await desk.set_quantity(data["product_id"], data["quantity"])).model_dump()
         case "save_customer":

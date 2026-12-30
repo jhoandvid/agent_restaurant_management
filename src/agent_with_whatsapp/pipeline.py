@@ -16,6 +16,7 @@ from .agents.base import Reply, Turn, render_message
 from .evolution.client import EvolutionError
 from .evolution.schemas import IncomingMessage
 from .shop import CustomerData, OrderDesk, OrderFilter
+from .shop.menu_pdf import menu_pdf_base64
 
 if TYPE_CHECKING:
     from .config import Settings
@@ -124,12 +125,25 @@ async def _deliver(reply: Reply | None, turn: Turn, ctx: "Context") -> tuple[str
     if reply is None:
         return None, None
     text = reply.text or (ctx.settings.handoff_message if reply.handoff else None)
+    pdf = None
     if text and turn.desk:
+        if turn.desk.send_menu:
+            pdf = await asyncio.to_thread(menu_pdf_base64)
+            if pdf:
+                turn.desk.products = []  # ya van en el PDF
+            else:
+                log.warning("No está carta.pdf: la carta se envía escrita")
         text += _as_text(turn.desk)
     sent_id = None
     if text:
         await ctx.handoff.expect_bot_message(turn.instance, turn.chat_id, text)
-        res = await ctx.evolution.send_text(turn.chat_id, text, instance=turn.instance, delay=800)
+        if pdf:  # un solo mensaje, con el texto como pie: si falla, el reintento no repite nada
+            res = await ctx.evolution.send_media(
+                turn.chat_id, pdf, "document", mimetype="application/pdf", caption=text, file_name="Carta.pdf",
+                instance=turn.instance,
+            )
+        else:
+            res = await ctx.evolution.send_text(turn.chat_id, text, instance=turn.instance, delay=800)
         sent_id = (res or {}).get("key", {}).get("id") if isinstance(res, dict) else None
         if sent_id:
             await ctx.handoff.mark_bot_message(turn.instance, sent_id)

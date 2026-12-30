@@ -1,5 +1,7 @@
 """Pedidos conversando: agente guiado, herramientas de Claude y sesión de la web."""
 
+import json
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
@@ -13,7 +15,7 @@ from agent_with_whatsapp.agents.guided import GuidedAgent, find_products
 from agent_with_whatsapp.app import app
 from agent_with_whatsapp.evolution import IncomingMessage
 from agent_with_whatsapp.shop import DeskError, MemoryShop, OrderDesk
-from agent_with_whatsapp.shop.models import CustomerData, ProductIn
+from agent_with_whatsapp.shop.models import CustomerData, Product, ProductIn
 from conftest import wa_event
 from test_shop import ADMIN, order
 
@@ -209,6 +211,23 @@ async def test_find_products():
     assert found("hola, ¿cómo están?") == ([], [])
 
 
+async def test_find_products_in_the_bakery_menu():
+    carta = json.loads((Path(__file__).parent.parent / "carta" / "carta.json").read_text("utf-8"))
+    menu = [Product(id=i, available=True, **p) for i, p in enumerate(carta, start=1)]
+
+    def found(text):
+        items, unsure = find_products(text, menu)
+        return [(p.name, n) for p, n in items], [p.name for p in unsure]
+
+    for p in menu:  # cada producto se puede pedir por su nombre, sin arrastrar otros
+        assert found(f"quiero 2 {p.name}") == ([(p.name, 2)], [])
+    assert found("un arroz con pollo y dos croissants de chocolate") == (
+        [("Arroz con pollo", 1), ("Croissant de chocolate", 2)], [])
+    assert found("limonada natural y limonada de coco") == ([("Limonada natural", 1), ("Limonada de coco", 1)], [])
+    assert found("3 patacones") == ([("Porción de patacones", 3)], [])
+    assert found("te pido una limonada") == ([], ["Limonada de coco", "Limonada natural"])
+
+
 async def test_claude_takes_an_order_with_tools(settings):
     settings.anthropic_api_key = "test"
     shop = MemoryShop()
@@ -243,3 +262,34 @@ async def test_claude_takes_an_order_with_tools(settings):
     assert [r["is_error"] for r in results] == [False, False, True, False, False]
     names = {t["name"] for t in calls[0]["tools"]}
     assert "transfer_to_human" not in names and all(t["strict"] for t in calls[0]["tools"])
+
+
+async def test_personal_agent_only_serves_its_owner(web, ctx, monkeypatch):
+    from agent_with_whatsapp.agents import personal
+
+    with pytest.raises(ValueError, match="setup-token"):
+        personal.PersonalAgent(ctx.settings)
+    ctx.settings.claude_code_oauth_token = "x"
+    seen = []
+
+    async def query(*, prompt, options):
+        seen.append(options)
+        yield personal.ResultMessage("success", 1, 1, False, 1, "s", result="Hola desde Claude")
+
+    monkeypatch.setattr(personal, "query", query)
+    agent = app.state.web_chat.agent = personal.PersonalAgent(ctx.settings)
+    b = web()
+    app.state.web_chat.agent = agent
+    say = lambda url, **h: b.client.post(url + "/api/chat", json={"text": "hola"}, headers=h).json()["text"]  # noqa: E731
+    assert say("http://localhost:7400") == "Hola desde Claude"
+    assert "Puedo tomar tu pedido" in say("http://mirestaurante.com")
+    assert "Puedo tomar tu pedido" in say("http://localhost:7400", **{"X-Forwarded-For": "1.2.3.4"})
+    # Sin archivos ni comandos: solo las herramientas de pedidos
+    assert seen[0].tools == [] and all(t.startswith("mcp__pedidos__") for t in seen[0].allowed_tools)
+    msg = IncomingMessage.from_event(wa_event("hola", "A1"))
+    turn = Turn("main", msg.remote_jid, msg.number, "Ana", [msg])
+    assert await agent.reply(turn) is None
+    ctx.settings.agent_allowed_numbers = f"{PHONE},573009998877"
+    assert await agent.reply(turn) is None
+    ctx.settings.agent_allowed_numbers = PHONE
+    assert (await agent.reply(turn)).text == "Hola desde Claude"

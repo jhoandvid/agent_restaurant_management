@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -5,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from agent_with_whatsapp.app import app
 from agent_with_whatsapp.shop import MemoryShop, routes
+from agent_with_whatsapp.shop.models import ProductIn
 from agent_with_whatsapp.shop.seed import DEMO_INGREDIENTS, DEMO_PRODUCTS
 
 ADMIN = {"X-API-Key": "test-app-api-key-0123456789abc"}
@@ -37,6 +39,15 @@ def test_demo_images_exist():
     public = Path(__file__).parent.parent / "frontend" / "public"
     for product in DEMO_PRODUCTS:
         assert (public / product.image_url.lstrip("/")).is_file()
+
+
+def test_bakery_menu_is_valid():
+    root = Path(__file__).parent.parent
+    carta = [ProductIn(**p) for p in json.loads((root / "carta" / "carta.json").read_text("utf-8"))]
+    assert len({p.name.lower() for p in carta}) == len(carta) == 50
+    for product in carta:
+        assert (root / "frontend/public" / product.image_url.lstrip("/")).is_file()
+    assert (root / "frontend/public/static/carta.pdf").read_bytes().startswith(b"%PDF")
 
 
 def test_admin_filters_searches_and_paginates_orders(client):

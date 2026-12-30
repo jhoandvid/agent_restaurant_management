@@ -16,6 +16,7 @@ from .evolution import IncomingMessage
 from .handlers import Context
 from .shop import OrderDesk, OrderTracking, Product
 from .shop.desk import MAX_LINES, MAX_QUANTITY
+from .shop.menu_pdf import MENU_PDF, MENU_PDF_URL
 from .shop.session import current_visitor, ensure_visitor, forget_visitor
 
 log = logging.getLogger(__name__)
@@ -45,6 +46,7 @@ class ChatOut(BaseModel):
     cart: dict[int, int]
     order: OrderTracking | None
     profile: Profile
+    menu_pdf: str | None = None
 
 
 class ChatMessage(BaseModel):
@@ -62,12 +64,14 @@ class WebChat:
         spec = settings.web_agent.strip().lower()
         if spec == "auto":
             spec = "claude" if settings.anthropic_api_key else "guided"
-        self.agent: Agent | None = load_agent(settings, spec if spec in ("claude", "guided", "none") else settings.web_agent)
+        self.agent: Agent | None = load_agent(settings, spec if spec in ("claude", "personal", "guided", "none") else settings.web_agent)
         self.guided = GuidedAgent(settings)
         self.daily_limit = settings.web_chat_daily_limit
 
-    async def reply(self, turn: Turn, ctx: Context) -> str:
+    async def reply(self, turn: Turn, ctx: Context, local: bool) -> str:
         agent = self.agent
+        if getattr(agent, "local_only", False) and not local:
+            agent = None
         if agent is not None and not isinstance(agent, GuidedAgent) and await self._within_daily_limit(ctx):
             try:
                 async with asyncio.timeout(REPLY_TIMEOUT):
@@ -123,12 +127,18 @@ async def send(body: ChatIn, request: Request, response: Response) -> ChatOut:
     if not await ctx.redis.set(busy, 1, nx=True, ex=180):
         raise HTTPException(status_code=409, detail="Todavía estoy respondiendo tu mensaje anterior.")
     try:
-        return await _answer(chat, ctx, request.app.state.shop, key, body)
+        return await _answer(chat, ctx, request.app.state.shop, key, body, _is_local(request))
     finally:
         await ctx.redis.delete(busy)
 
 
-async def _answer(chat: WebChat, ctx: Context, shop: Any, key: str, body: ChatIn) -> ChatOut:
+def _is_local(request: Request) -> bool:
+    """La página se abrió en este mismo computador, sin proxy ni túnel de por medio."""
+    proxied = any(h in request.headers for h in ("x-forwarded-for", "x-forwarded-host", "forwarded", "cf-ray"))
+    return request.url.hostname in ("localhost", "127.0.0.1") and not proxied
+
+
+async def _answer(chat: WebChat, ctx: Context, shop: Any, key: str, body: ChatIn, local: bool) -> ChatOut:
     desk = await OrderDesk.open(shop, key)
     desk.memory.cart = dict(body.cart)
     msg = IncomingMessage.from_web(WEB, key, body.text)
@@ -137,7 +147,7 @@ async def _answer(chat: WebChat, ctx: Context, shop: Any, key: str, body: ChatIn
         instance=WEB, chat_id=key, number="", contact_name=None, messages=[msg], history=past, desk=desk,
         orders=await desk.orders(3),
     )
-    text = await chat.reply(turn, ctx)
+    text = await chat.reply(turn, ctx, local)
     await desk.commit()
     try:
         await ctx.store.add(WEB, key, "user", body.text)
@@ -147,6 +157,7 @@ async def _answer(chat: WebChat, ctx: Context, shop: Any, key: str, body: ChatIn
     return ChatOut(
         text=text, products=desk.products, options=desk.options, cart=desk.memory.cart,
         order=OrderTracking(**desk.placed.model_dump()) if desk.placed else None, profile=Profile(**desk.profile()),
+        menu_pdf=MENU_PDF_URL if desk.send_menu and MENU_PDF.is_file() else None,
     )
 
 

@@ -15,9 +15,9 @@ _NUMBERS = {w: n for n, w in enumerate("cero un dos tres cuatro cinco seis siete
 _YES = {"si", "sip", "dale", "ok", "okay", "claro", "listo", "correcto", "confirmo", "confirmar", "vale", "bueno", "perfecto"}
 _NO = {"no", "otra", "otro", "cambiar", "diferente", "nueva"}
 _CHECKOUT = {"finalizar", "confirmar", "terminar", "pagar"}
-_MENU = {"menu", "carta", "productos", "venden", "ofrecen"}
+_MENU = {"menu", "carta", "productos", "precios", "venden", "ofrecen"}
 _REMOVE = {"quita", "quitar", "quitame", "elimina", "eliminar", "borra", "borrar"}
-_FILLER = {"de", "del", "la", "el", "los", "las", "con", "y"}
+_FILLER = {"de", "del", "la", "el", "los", "las", "con", "y", "en", "a", "porcion"}
 STATUS = {
     "nuevo": "recibido", "preparando": "en preparación", "listo": "listo", "en_camino": "en camino",
     "entregado": "entregado", "cancelado": "cancelado",
@@ -33,6 +33,10 @@ def _words(text: str) -> list[str]:
     return re.findall(r"[a-z0-9]+", "".join(c for c in plain if not unicodedata.combining(c)))
 
 
+def wants_menu(text: str) -> bool:
+    return bool(_MENU & set(_words(text)))
+
+
 def _same(a: str, b: str) -> bool:
     return a == b or any(x + end == y for x, y in ((a, b), (b, a)) for end in ("s", "es"))
 
@@ -43,13 +47,27 @@ def find_products(text: str, menu: list[Product]) -> tuple[list[tuple[Product, i
     names = {p.id: [w for w in _words(p.name) if w not in _FILLER] for p in menu}
     found: list[tuple[Product, int]] = []
     unsure: list[Product] = []
+    used: set[int] = set()  # palabras que ya son parte de un producto: el "pollo" de "arroz con pollo" no es otro
     for i, word in enumerate(words):
         candidates = [p for p in menu if names[p.id] and _same(names[p.id][0], word)]
-        if not candidates:
+        if i in used or not candidates:
             continue
-        after = words[i + 1 : i + 6]
-        score = {p.id: sum(any(_same(n, w) for w in after) for n in names[p.id][1:]) for p in candidates}
-        best = [p for p in candidates if score[p.id] == max(score.values())]
+        after: dict[int, str] = {}
+        for j, w in enumerate(words[i + 1 : i + 6], start=i + 1):
+            if w.isdecimal() or w in _NUMBERS or _same(w, word):
+                break  # empieza otro producto
+            after[j] = w
+        match = {p.id: {j for j, w in after.items() if any(_same(n, w) for n in names[p.id][1:])} for p in candidates}
+        if len(word) <= 2:  # "te pido…" no es "té frío"
+            candidates = [p for p in candidates if match[p.id]]
+            if not candidates:
+                continue
+        top = max(len(match[p.id]) for p in candidates)
+        best = [p for p in candidates if len(match[p.id]) == top]
+        # "un croissant" es el sencillo, aunque también haya de chocolate
+        exact = [p for p in best if len(names[p.id]) == 1 + top]
+        best = exact if len(exact) == 1 else best
+        used |= match[best[0].id]
         if len(best) > 1:
             unsure += best
             continue
@@ -92,6 +110,7 @@ class GuidedAgent:
         if re.search(r"\bmis pedidos\b|\bmi pedido\b|\bestado\b", text.lower()) and not words & _CHECKOUT:
             return await self._orders(desk)
         if words & _MENU:
+            desk.send_menu = True
             return await self._show_menu(desk, "Esta es nuestra carta. ¿Qué te provoca?")
         if words & {"repetir", "siempre", "mismo"} and (orders := await desk.orders(1)):
             return await self._repeat(desk, orders[0])

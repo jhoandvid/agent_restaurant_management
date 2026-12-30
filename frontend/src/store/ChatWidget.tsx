@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, MessageCircle, Send, Trash2, X } from "lucide-react";
+import { ArrowRight, FileText, MessageCircle, Send, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { api } from "../api";
@@ -14,6 +14,7 @@ interface Bubble {
   text: string;
   products?: Product[];
   order?: OrderTracking | null;
+  menuPdf?: string | null;
 }
 
 interface Props {
@@ -65,7 +66,7 @@ function Chat({ cart, count, total, change, replaceCart, onClose }: Props & { on
       setText("");
     },
     onSuccess: (reply, message) => {
-      setFresh((list) => [...list, { role: "assistant", text: reply.text, products: reply.products, order: reply.order }]);
+      setFresh((list) => [...list, { role: "assistant", text: reply.text, products: reply.products, order: reply.order, menuPdf: reply.menu_pdf }]);
       setOptions(reply.options);
       replaceCart(reply.cart);
       if (reply.order) localStorage.setItem("order", reply.order.id);
@@ -123,6 +124,9 @@ function Chat({ cart, count, total, change, replaceCart, onClose }: Props & { on
         {bubbles.map((bubble, i) => (
           <div key={i} className="chat-turn">
             <p className={`bubble ${bubble.role === "user" ? "mine" : ""}`}>{bubble.text}</p>
+            {bubble.menuPdf && (
+              <a className="last-order" href={bubble.menuPdf} target="_blank" rel="noreferrer">Ver la carta en PDF <FileText size={18} /></a>
+            )}
             {!!bubble.products?.length && (
               <ul className="chat-products">
                 {bubble.products.map((product) => (

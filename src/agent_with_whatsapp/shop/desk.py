@@ -54,6 +54,7 @@ class OrderDesk:
         self.products: list[Product] = []
         self.options: list[str] = []
         self.placed: Order | None = None
+        self.send_menu = False  # el cliente quiere la carta: va en PDF
 
     @classmethod
     async def open(cls, shop: ShopStore, key: str, verified_phone: str | None = None) -> "OrderDesk":
