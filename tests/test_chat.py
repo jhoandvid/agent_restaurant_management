@@ -153,9 +153,21 @@ def test_web_falls_back_to_guided(web, ctx):
     b = web()
     app.state.web_chat.agent = Broken()
     app.state.web_chat.daily_limit = 1
-    assert "Puedo tomar tu pedido" in b.say("hola")["text"]
-    assert "Puedo tomar tu pedido" in b.say("hola")["text"]
+    assert "Escríbeme tu pedido" in b.say("hola")["text"]
+    assert "Escríbeme tu pedido" in b.say("hola")["text"]
     assert len(calls) == 1  # el segundo ya pasó el límite diario
+
+
+def test_guided_small_talk(web):
+    b = web()
+    assert b.say("Hola, buenas tardes")["text"].startswith("¡Buenas tardes! ¿Qué te provoca hoy?")
+    assert "¡Hola" in b.say("hola, ¿cómo están?")["text"]
+    assert "asesor" in b.say("¿hasta qué hora atienden?")["text"]
+    assert "asesor" in b.say("Hola, ¿ustedes hacen envíos a Las Lomas?")["text"]
+    assert b.say("mil gracias")["text"] == "¡Con gusto! Que estés bien."
+    b.say("una limonada")
+    r = b.say("gracias")
+    assert "sin confirmar" in r["text"] and "Finalizar pedido" in r["options"]
 
 
 def test_store_says_if_there_is_chat(web):
@@ -340,8 +352,8 @@ async def test_personal_agent_only_serves_its_owner(web, ctx, monkeypatch):
     app.state.web_chat.agent = agent
     say = lambda url, **h: b.client.post(url + "/api/chat", json={"text": "hola"}, headers=h).json()["text"]  # noqa: E731
     assert say("http://localhost:7400") == "Hola desde Claude"
-    assert "Puedo tomar tu pedido" in say("http://mirestaurante.com")
-    assert "Puedo tomar tu pedido" in say("http://localhost:7400", **{"X-Forwarded-For": "1.2.3.4"})
+    assert "Escríbeme tu pedido" in say("http://mirestaurante.com")
+    assert "Escríbeme tu pedido" in say("http://localhost:7400", **{"X-Forwarded-For": "1.2.3.4"})
     # Sin archivos ni comandos: solo las herramientas de pedidos
     assert seen[0].tools == [] and all(t.startswith("mcp__pedidos__") for t in seen[0].allowed_tools)
     msg = IncomingMessage.from_event(wa_event("hola", "A1"))

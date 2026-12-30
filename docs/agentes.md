@@ -81,7 +81,9 @@ cliente no quede sin respuesta. El agente Claude también lo envía si el modelo
 
 `AGENT=claude` usa la Messages API (`claude-opus-5-5` por defecto) con:
 
-- **Prompt** en `prompts/system.md` (edítalo y `docker compose restart app`, no requiere reconstruir).
+- **Prompt** en `prompts/system.md` (edítalo y `docker compose restart app`, no requiere reconstruir). Ahí
+  están el tono, las situaciones típicas y los datos del restaurante. No afecta al agente `guided`: sus textos son fijos y
+  están en `agents/guided.py`.
 - **Memoria**: recibe los últimos `AGENT_HISTORY_LIMIT` mensajes del chat.
 - **Herramienta `transfer_to_human`**: Claude decide cuándo pasar a un asesor (pedido del cliente, enojo,
   pagos/reclamos…) y escribe el mensaje de aviso.

@@ -90,7 +90,7 @@ async def test_web_claim_goes_red_amber_red_and_resolved(inbox):
     assert (await listing(inbox, "state=attention&q=sigue"))["total"] == 1
     assert (await inbox.staff.post(url(c, "/resolve"), headers=ADMIN)).status_code == 204
     assert (await listing(inbox))["items"][0]["state"] == "normal"
-    assert "Puedo tomar tu pedido" in (await say(b, "hola"))["text"]
+    assert "Escríbeme tu pedido" in (await say(b, "hola"))["text"]
 
 
 async def test_silence_does_not_expire_while_the_case_is_open(inbox):
