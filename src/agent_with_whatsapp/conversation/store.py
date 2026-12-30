@@ -106,11 +106,11 @@ class PostgresStore:
 
     async def history(self, instance: str, chat_id: str, limit: int) -> list[HistoryItem]:
         rows = await self.pool.fetch(
-            "SELECT role, content, created_at FROM messages WHERE instance = $1 AND chat_id = $2 "
+            "SELECT role, content, created_at, wa_message_id FROM messages WHERE instance = $1 AND chat_id = $2 "
             "ORDER BY id DESC LIMIT $3",
             instance, chat_id, limit,
         )
-        return [HistoryItem(r["role"], r["content"], r["created_at"]) for r in reversed(rows)]
+        return [HistoryItem(r["role"], r["content"], r["created_at"], r["wa_message_id"]) for r in reversed(rows)]
 
     async def clear(self, instance: str, chat_id: str) -> None:
         async with self.pool.acquire() as conn, conn.transaction():
@@ -181,7 +181,7 @@ class MemoryStore:
         self._cases: dict[tuple[str, str], Case] = {}
 
     async def add(self, instance: str, chat_id: str, role: Role, content: str, wa_message_id: str | None = None) -> None:
-        self._data[(instance, chat_id)].append(HistoryItem(role, content, datetime.now(UTC)))
+        self._data[(instance, chat_id)].append(HistoryItem(role, content, datetime.now(UTC), wa_message_id))
 
     async def history(self, instance: str, chat_id: str, limit: int) -> list[HistoryItem]:
         return self._data[(instance, chat_id)][-limit:]

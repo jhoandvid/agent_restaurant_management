@@ -26,7 +26,7 @@ from .integrations.chatwoot import ChatwootClient
 from .shop import ShopStore, extract_customer
 
 if TYPE_CHECKING:
-    from .payments import ReceiptReader
+    from .payments import Reader
 
 log = logging.getLogger(__name__)
 
@@ -43,7 +43,7 @@ class Context:
     shop: ShopStore
     agent: Agent | None = None
     chatwoot: ChatwootClient | None = None
-    receipts: "ReceiptReader | None" = None  # None: los comprobantes se revisan solo a mano
+    receipts: "Reader | None" = None  # None: los comprobantes se revisan solo a mano
 
 
 MessageHandler = Callable[[IncomingMessage, Context], Awaitable[None]]

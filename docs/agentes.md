@@ -145,8 +145,9 @@ docker compose exec postgres psql -U evolution -d agent \
 **El bot vuelve a responder cuando:**
 1. Se **resuelve** la conversación en Chatwoot (la app registra sola el webhook necesario al arrancar).
 2. Se marca **resuelto** en `/panel/conversaciones`.
-3. Pasan `HANDOFF_TTL_HOURS` (24 h), solo si no hay un caso abierto: los casos no vencen.
+3. Pasan `HANDOFF_TTL_HOURS` (24 h), solo si no hay un caso abierto.
 4. Lo liberas a mano por la API.
+5. Nadie del equipo le responde al cliente en `HUMAN_REPLY_MINUTES` (10). El caso sigue abierto. Ver [web.md](web.md#si-el-equipo-no-responde).
 
 Mientras un humano atiende, los mensajes del cliente se siguen guardando en el historial.
 

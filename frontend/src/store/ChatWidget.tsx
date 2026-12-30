@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, FileText, MessageCircle, Send, Trash2, X } from "lucide-react";
+import { ArrowRight, FileText, MessageCircle, Paperclip, Send, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api } from "../api";
 import { ErrorText, Photo } from "../components/ui";
 import { money } from "../format";
-import type { ChatHistory, ChatReply, OrderTracking, Product, Role } from "../types";
+import type { ChatHistory, ChatReply, OrderPaymentInfo, OrderTracking, Product, Role } from "../types";
 import { Quantity } from "./StorePage";
 import type { Cart } from "./useCart";
 
@@ -26,14 +26,19 @@ interface Props {
 }
 
 const START = ["Ver carta", "Mis pedidos"];
+const RECEIPT = "📎 Comprobante del pedido #"; // igual que el servidor (payments.py)
 
 /** Conversación y datos que recuerda este navegador (cookie de sesión, ver webchat.py). */
 export const useSession = (enabled = true) =>
   useQuery({ queryKey: ["chat"], queryFn: () => api<ChatHistory>("/chat"), staleTime: Infinity, enabled,
-    refetchInterval: (query) => (query.state.data?.attended ? 5_000 : false), // responde una persona: puede escribir en cualquier momento
+    refetchInterval: (query) => {
+      const chat = query.state.data;
+      if (chat?.attended) return 5_000; // responde una persona: puede escribir en cualquier momento
+      return chat?.messages.some((m) => m.text.startsWith(RECEIPT)) ? 10_000 : false; // falta que el equipo confirme el pago
+    },
   });
 
-const lastHuman = (history?: ChatHistory) => Math.max(0, ...(history?.messages ?? []).filter((m) => m.role === "human" && m.at).map((m) => Date.parse(m.at!)));
+const lastReply = (history?: ChatHistory) => Math.max(0, ...(history?.messages ?? []).filter((m) => m.role !== "user" && m.at).map((m) => Date.parse(m.at!)));
 
 export function ChatWidget({ cart, count, total, change, replaceCart }: Props) {
   const [params] = useSearchParams();
@@ -65,17 +70,6 @@ function Chat({ cart, count, total, change, replaceCart, onClose }: Props & { on
   // El historial de esta apertura no cambia aunque la consulta se actualice: lo nuevo ya está en `fresh`
   const [past, setPast] = useState<Bubble[] | null>(null);
   if (past === null && session.data) setPast(session.data.messages);
-  // Lo que escribe el equipo llega con la consulta periódica
-  const seenHuman = useRef<number | null>(null);
-  useEffect(() => {
-    if (!session.data) return;
-    const newest = lastHuman(session.data);
-    const since = seenHuman.current;
-    seenHuman.current = Math.max(newest, since ?? 0);
-    if (since === null || newest <= since) return;
-    const arrived = session.data.messages.filter((m) => m.role === "human" && m.at && Date.parse(m.at) > since);
-    setFresh((list) => [...list, ...arrived]);
-  }, [session.data]);
   const attended = session.data?.attended;
 
   const send = useMutation({
@@ -94,6 +88,7 @@ function Chat({ cart, count, total, change, replaceCart, onClose }: Props & { on
         profile: reply.profile,
         attended: reply.attended,
         paused: reply.paused,
+        receipt_for: reply.receipt_for,
       }));
     },
     onError: (_, message) => {
@@ -101,6 +96,32 @@ function Chat({ cart, count, total, change, replaceCart, onClose }: Props & { on
       setText(message);
     },
   });
+  const newCart = session.data?.cart;
+  useEffect(() => { if (newCart) replaceCart(newCart); }, [newCart]);
+  const receipt = useMutation({
+    mutationFn: ({ order_id, file }: { order_id: string; number: number; file: File }) =>
+      api<OrderPaymentInfo>(`/orders/${order_id}/receipt`, { method: "POST", body: file }),
+    onSuccess: (payment, { order_id, number }) => {
+      setFresh((list) => [...list, { role: "user", text: `${RECEIPT}${number}` }, { role: "assistant", text: payment.note }]);
+      setOptions([]);
+      queryClient.invalidateQueries({ queryKey: ["my-orders"] });
+      queryClient.invalidateQueries({ queryKey: ["order", order_id] });
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["chat"] }),
+  });
+  const receiptFor = session.data?.receipt_for;
+  const busy = send.isPending || receipt.isPending;
+  // Lo que escribe el equipo y los avisos del pago llegan con la consulta periódica
+  const seen = useRef<number | null>(null);
+  useEffect(() => {
+    if (!session.data || busy) return; // la respuesta en camino la agrega quien la pidió
+    const newest = lastReply(session.data);
+    const since = seen.current;
+    seen.current = Math.max(newest, since ?? 0);
+    if (since === null || newest <= since) return;
+    const arrived = session.data.messages.filter((m) => m.role !== "user" && m.at && Date.parse(m.at) > since);
+    setFresh((list) => [...list, ...arrived.filter((m) => m.role === "human" || !list.some((b) => b.role === m.role && b.text === m.text))]);
+  }, [session.data, busy]);
   const forget = useMutation({
     mutationFn: () => api("/chat", { method: "DELETE" }),
     onSuccess: () => {
@@ -115,10 +136,10 @@ function Chat({ cart, count, total, change, replaceCart, onClose }: Props & { on
   const bubbles = [...(past ?? []), ...fresh];
   useEffect(() => { input.current?.focus(); }, []);
   // Con llaves: en Chrome scrollIntoView devuelve una promesa y React la tomaría como función de limpieza
-  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [bubbles.length, send.isPending]);
+  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [bubbles.length, busy, receiptFor?.order_id]);
 
   const say = (message: string) => {
-    if (message.trim() && !send.isPending) send.mutate(message.trim());
+    if (message.trim() && !busy) send.mutate(message.trim());
     input.current?.focus();
   };
   const submit = (event: FormEvent) => { event.preventDefault(); say(text); };
@@ -132,7 +153,7 @@ function Chat({ cart, count, total, change, replaceCart, onClose }: Props & { on
           className="icon-button"
           aria-label="Olvidar mis datos en este navegador"
           title="Olvidar mis datos en este navegador"
-          disabled={forget.isPending || send.isPending}
+          disabled={forget.isPending || busy}
           onClick={() => confirm("¿Borrar la conversación, tu dirección y tu teléfono de este navegador? Los pedidos que ya hiciste siguen en marcha.") && forget.mutate()}
         >
           <Trash2 size={18} />
@@ -162,30 +183,44 @@ function Chat({ cart, count, total, change, replaceCart, onClose }: Props & { on
               </ul>
             )}
             {bubble.order && (
-              <Link className="last-order" to={`/pedido/${bubble.order.id}`}>{bubble.order.status === "por_pagar" ? "Pagar" : "Seguir"} el pedido #{bubble.order.number} <ArrowRight size={18} /></Link>
+              <Link className="last-order" to={`/pedido/${bubble.order.id}`}>{bubble.order.status === "por_pagar" ? "Ver" : "Seguir"} el pedido #{bubble.order.number} <ArrowRight size={18} /></Link>
             )}
           </div>
         ))}
-        {send.isPending && <p className="bubble typing" aria-label="Escribiendo"><span /><span /><span /></p>}
+        {busy && <p className="bubble typing" aria-label="Escribiendo"><span /><span /><span /></p>}
         {attended && <p className="attended" role="status">{session.data?.paused ? "El chat está en pausa por unos minutos. Puedes seguir pidiendo desde la carta." : "Te está atendiendo una persona del equipo. Su respuesta aparecerá aquí."}</p>}
-        <ErrorText error={send.error ?? forget.error ?? session.error} />
+        <ErrorText error={send.error ?? receipt.error ?? forget.error ?? session.error} />
         <div ref={end} />
       </div>
 
       <footer className="chat-foot">
-        {options.length > 0 && !send.isPending && !attended && (
+        {receiptFor && (
+          <label className="button primary wide upload chat-receipt">
+            <Paperclip size={18} /> {receipt.isPending ? "Revisando tu comprobante…" : `Enviar comprobante del pedido #${receiptFor.number}`}
+            <input
+              type="file" className="sr-only" accept="image/jpeg,image/png,image/webp,application/pdf" disabled={busy}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                send.reset();
+                if (file) receipt.mutate({ ...receiptFor, file });
+              }}
+            />
+          </label>
+        )}
+        {options.length > 0 && !busy && !attended && (
           <div className="chips" role="group" aria-label="Respuestas rápidas">
             {options.map((option) => <button key={option} type="button" onClick={() => say(option)}>{option}</button>)}
           </div>
         )}
         {count > 0 && !attended && (options === START || !!bubbles.at(-1)?.products?.length) && !options.includes("Finalizar pedido") && (
-          <button type="button" className="button wide chat-cart" disabled={send.isPending} onClick={() => say("Finalizar pedido")}>
+          <button type="button" className="button wide chat-cart" disabled={busy} onClick={() => say("Finalizar pedido")}>
             <span>Finalizar pedido ({count})</span><strong>{money(total)}</strong>
           </button>
         )}
         <form onSubmit={submit}>
           <input ref={input} aria-label="Mensaje" placeholder="Escribe tu mensaje" maxLength={500} autoComplete="off" value={text} onChange={(e) => setText(e.target.value)} />
-          <button type="submit" className="icon-button send" aria-label="Enviar" disabled={send.isPending || !text.trim()}><Send size={18} /></button>
+          <button type="submit" className="icon-button send" aria-label="Enviar" disabled={busy || !text.trim()}><Send size={18} /></button>
         </form>
       </footer>
     </section>

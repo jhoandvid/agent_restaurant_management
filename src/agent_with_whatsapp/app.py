@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from redis.asyncio import Redis
 
-from . import handlers, pipeline, webchat
+from . import handlers, pipeline, resume, webchat
 from .agents import load_agent
 from .conversation.cases import release
 from .conversation.routes import create_inbox_router
@@ -21,7 +21,7 @@ from .config import get_settings
 from .evolution import EvolutionClient, EvolutionError, WebhookEvent
 from .shop import MemoryShop, PostgresShop, create_router
 from .shop.routes import WEB_DIR
-from .payments import ReceiptReader, create_payments_router
+from .payments import create_payments_router, load_reader
 
 settings = get_settings()
 logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -84,7 +84,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         agent=agent,
         chatwoot=chatwoot,
         shop=app.state.shop,
-        receipts=ReceiptReader(settings) if settings.anthropic_api_key else None,
+        receipts=load_reader(settings),
     )
     app.state.ctx = ctx
     app.state.web_chat = web_chat = webchat.WebChat(settings)
@@ -94,6 +94,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     tasks: list[asyncio.Task] = []
     if settings.auto_create_instance:
         tasks.append(asyncio.create_task(ensure_instance(evolution)))
+    if settings.human_reply_minutes:
+        tasks.append(asyncio.create_task(resume.watch(ctx, web_chat)))
     if chatwoot:
         tasks.append(asyncio.create_task(ensure_chatwoot_webhook(chatwoot)))
     if agent:

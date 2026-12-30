@@ -62,6 +62,8 @@ class Settings(BaseSettings):
     # ---------------- Traspaso a humano ----------------
     # Horas que el bot queda en silencio en un chat tras intervenir un humano
     handoff_ttl_hours: float = 24.0
+    # Si nadie del equipo le responde al cliente en estos minutos, el bot retoma el chat. 0 = nunca
+    human_reply_minutes: float = Field(default=10, ge=0)
     handoff_message: str = "Te comunico con un asesor. En breve te responde 🙌"
     chatwoot_handoff_label: str = "humano"
 

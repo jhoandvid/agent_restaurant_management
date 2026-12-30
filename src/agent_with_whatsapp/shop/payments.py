@@ -154,7 +154,7 @@ def payment_text(order: Order, settings: PaymentSettings, web: bool) -> str:
         return f"Para confirmar tu pedido #{order.number} falta el pago de {money(order.total)}. El equipo te pasa los datos por aquí."
     accounts = "\n\n".join(f"{a.method}: {a.number}\nA nombre de {a.holder}" for a in settings.accounts)
     many = "a cualquiera de estas cuentas" if len(settings.accounts) > 1 else "a esta cuenta"
-    send = "abre tu pedido con el botón de abajo y sube ahí la captura" if web else "envíame por aquí la foto o captura"
+    send = "toca “Enviar comprobante” aquí abajo y súbeme la foto o captura" if web else "envíame por aquí la foto o captura"
     extra = f"\n\n{settings.instructions}" if settings.instructions else ""
     return (
         f"Para confirmar tu pedido #{order.number}, transfiere {money(order.total)} {many}:\n\n{accounts}{extra}\n\n"

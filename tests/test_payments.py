@@ -5,9 +5,9 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from agent_with_whatsapp import handlers
+from agent_with_whatsapp import handlers, payments
 from agent_with_whatsapp.evolution import WebhookEvent
-from agent_with_whatsapp.payments import ReceiptReader
+from agent_with_whatsapp.payments import PersonalReceiptReader, ReceiptReader, load_reader
 from agent_with_whatsapp.shop.models import CustomerData
 from agent_with_whatsapp.shop.payments import Account, PaymentSettings, Reading, _same_account, _same_name
 from test_inbox import inbox, say, whatsapp  # noqa: F401
@@ -26,6 +26,8 @@ def reading(**changes):
 
 
 class Reader:
+    mode = "api"
+
     def __init__(self):
         self.next = reading()
 
@@ -165,8 +167,19 @@ async def test_web_chat_sends_payment_data(pay):
     cart = {"1": 1}
     for text in ("finalizar pedido", "recoger", "Ana Ruiz", "3001112233", "confirmar pedido"):
         r = (await b.post("/api/chat", json={"text": text, "cart": cart})).json()
-    assert r["order"]["status"] == "por_pagar" and "300 555 4567" in r["text"] and "botón de abajo" in r["text"]
+    assert r["order"]["status"] == "por_pagar" and "300 555 4567" in r["text"] and "Enviar comprobante" in r["text"]
+    # El chat muestra el botón mientras falte el comprobante, y la conversación queda completa
+    oid = r["order"]["id"]
+    assert r["receipt_for"] == {"order_id": oid, "number": 1}
     assert "300 555 4567" in (await say(b, "datos para la transferencia"))["text"]
+    pay.ctx.receipts.next = reading(amount=24000)
+    note = (await b.post(f"/api/orders/{oid}/receipt", content=PNG)).json()["note"]
+    chat = (await b.get("/api/chat")).json()
+    assert chat["receipt_for"] is None
+    assert [m["text"] for m in chat["messages"][-2:]] == ["📎 Comprobante del pedido #1", note]
+    assert (await review(pay, await staff_order(pay), approved=False, reason="No llegó")).status_code == 200
+    chat = (await b.get("/api/chat")).json()
+    assert chat["receipt_for"] and "No llegó" in chat["messages"][-1]["text"]
 
 
 async def test_settings_and_disabled(pay):
@@ -211,3 +224,37 @@ async def test_reader_request_and_failure(settings):
 
     reader.client = NS(beta=NS(messages=NS(create=down)))
     assert await reader.read("image/png", PNG) is None
+
+
+async def test_personal_reader_only_reads_for_its_owner(pay):
+    pay.ctx.receipts.mode = "personal"
+    pay.ctx.receipts.next = reading(amount=1)  # si lo lee, no coincide
+    await whatsapp_order(pay)
+    pay.ctx.settings.agent_allowed_numbers = f"{PHONE},573009998877"
+    assert "Alguien del equipo lo revisa" in await photo(pay, "P1")
+    pay.ctx.settings.agent_allowed_numbers = PHONE
+    assert "no me cuadra" in await photo(pay, "P2")
+    # Web: el navegador de prueba no es localhost
+    b = pay.browser()
+    path = f"/api/orders/{(await b.post('/api/orders', json=order())).json()['id']}/receipt"
+    assert (await b.post(path, content=PNG + b"3")).json()["state"] == "en_revision"
+    assert (await b.post(path, content=PNG + b"3", headers={"host": "localhost"})).json()["state"] == "rechazado"
+
+
+async def test_personal_reader_request(settings, monkeypatch):
+    assert load_reader(settings) is None
+    settings.claude_code_oauth_token = "x"
+    reader, seen = load_reader(settings), []
+    assert isinstance(reader, PersonalReceiptReader)
+
+    async def query(*, prompt, options):
+        seen.append((options, [m async for m in prompt]))
+        yield payments.ResultMessage("success", 1, 1, False, 1, "s", structured_output=reading().model_dump())
+
+    monkeypatch.setattr(payments, "query", query)
+    assert (await reader.read("image/png", PNG)).amount == 55000
+    options, messages = seen[0]
+    assert options.tools == [] and options.setting_sources == [] and messages[0]["message"]["content"][0]["type"] == "image"
+    settings.anthropic_api_key = "test"
+    assert isinstance(load_reader(settings), ReceiptReader)
+    await reader.close()

@@ -40,6 +40,7 @@ class IncomingMessage(BaseModel):
     message_type: str
     text: str | None = None
     has_media: bool = False
+    stored: bool = False  # ya está en el historial: el bot lo retoma porque el equipo no respondió (ver resume.py)
     timestamp: datetime
     raw: dict[str, Any] = Field(default_factory=dict, repr=False)  # no se guarda en la cola
 

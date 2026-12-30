@@ -92,7 +92,7 @@ def test_web_never_reveals_data_of_a_typed_phone(web, ctx):
 def test_session_cookie_history_and_forget(web):
     b = web()
     assert b.client.get("/api/chat").json() == {
-        "messages": [], "profile": {"name": "", "phone": "", "address": ""}, "attended": False, "paused": False,
+        "messages": [], "profile": {"name": "", "phone": "", "address": ""}, "attended": False, "paused": False, "receipt_for": None, "cart": None,
     }
     r = b.client.post("/api/chat", json={"text": "hola"})
     cookie = r.headers["set-cookie"].lower()

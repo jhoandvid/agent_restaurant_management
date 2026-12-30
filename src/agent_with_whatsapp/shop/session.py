@@ -33,5 +33,11 @@ def ensure_visitor(request: Request, response: Response) -> str:
     return _key(token)
 
 
+def is_local(request: Request) -> bool:
+    """La página se abrió en este mismo computador, sin proxy ni túnel de por medio."""
+    proxied = any(h in request.headers for h in ("x-forwarded-for", "x-forwarded-host", "forwarded", "cf-ray"))
+    return request.url.hostname in ("localhost", "127.0.0.1") and not proxied
+
+
 def forget_visitor(response: Response) -> None:
     response.delete_cookie(COOKIE, path="/api", httponly=True, samesite="strict")

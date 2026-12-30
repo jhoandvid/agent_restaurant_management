@@ -13,7 +13,8 @@ export interface PaymentSettings {
   enabled: boolean;
   accounts: Account[];
   instructions: string;
-  reads_receipts: boolean;
+  reader: "" | "api" | "personal";
+  reads_own_whatsapp: boolean;
 }
 
 export interface OrderPaymentInfo {
@@ -66,6 +67,10 @@ export interface ChatHistory {
   profile: Profile;
   attended: boolean;
   paused: boolean;
+  /** Pedido que espera el comprobante: muestra el botón para enviarlo. */
+  receipt_for: { order_id: string; number: number } | null;
+  /** Solo si el bot lo cambió al retomar el chat. */
+  cart?: Record<number, number> | null;
 }
 
 export interface ChatReply {
@@ -78,6 +83,8 @@ export interface ChatReply {
   menu_pdf: string | null;
   attended: boolean;
   paused: boolean;
+  /** Pedido que espera el comprobante: muestra el botón para enviarlo. */
+  receipt_for: { order_id: string; number: number } | null;
 }
 
 export interface Order extends OrderTracking {
@@ -136,6 +143,8 @@ export interface Conversation {
   state: ConversationState;
   waiting_since: string | null;
   case: { kind: CaseKind; reason: string; order_number: number | null; created_at: string } | null;
+  /** Hay caso, pero nadie respondió a tiempo y el bot sigue conversando. */
+  bot_back: boolean;
   /** Última pausa por saturación en 24 h; puede haber terminado. */
   pause: { level: number; reason: "flood" | "off_topic"; until: string } | null;
 }

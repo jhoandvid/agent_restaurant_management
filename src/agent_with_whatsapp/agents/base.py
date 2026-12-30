@@ -17,6 +17,7 @@ class HistoryItem:
     role: Role
     content: str
     created_at: datetime | None = None
+    message_id: str | None = None  # id de WhatsApp, para volver a abrir un adjunto
 
 
 @dataclass

@@ -1,6 +1,6 @@
 """Casos: conversaciones que necesitan a una persona (cancelación, cambio, reclamo o hablar con alguien).
 
-El bot calla mientras el caso siga abierto, sin vencimiento. Un traspaso sin caso (alguien del equipo respondió por su
+El bot calla mientras el caso siga abierto, salvo que nadie del equipo responda a tiempo (ver resume.py). Un traspaso sin caso (alguien del equipo respondió por su
 cuenta) sigue venciendo con HANDOFF_TTL_HOURS.
 """
 
@@ -66,7 +66,9 @@ async def is_attended(ctx: "Context", instance: str, chat_id: str) -> bool:
 
 
 async def _with_team(ctx: "Context", instance: str, chat_id: str) -> bool:
-    return await ctx.handoff.is_active(instance, chat_id) or await ctx.store.case(instance, chat_id) is not None
+    if await ctx.handoff.is_active(instance, chat_id):
+        return True
+    return await ctx.store.case(instance, chat_id) is not None and not await ctx.handoff.resumed(instance, chat_id)
 
 
 async def count_message(ctx: "Context", instance: str, chat_id: str) -> None:

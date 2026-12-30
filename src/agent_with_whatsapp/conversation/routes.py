@@ -33,6 +33,7 @@ class ConversationOut(BaseModel):
     state: State
     waiting_since: datetime | None
     case: Case | None
+    bot_back: bool = False  # hay caso, pero nadie respondió a tiempo y el bot sigue conversando
     pause: Pause | None  # la última en 24 h, aunque ya haya terminado
 
 
@@ -119,7 +120,12 @@ def create_inbox_router(require_api_key: Callable[..., None]) -> APIRouter:
         chat = await ctx.store.chat(instance, chat_id)
         if chat is None:
             raise HTTPException(status_code=404, detail="No existe esta conversación")
-        return _out(chat, await ctx.handoff.is_active(instance, chat_id), await ctx.spam.get(instance, chat_id))
+        out = _out(chat, await ctx.handoff.is_active(instance, chat_id), await ctx.spam.get(instance, chat_id))
+        return await with_bot(ctx, out)
+
+    async def with_bot(ctx: Any, c: ConversationOut) -> ConversationOut:
+        c.bot_back = c.case is not None and await ctx.handoff.resumed(c.instance, c.chat_id)
+        return c
 
     async def reachable(request: Request, c: ConversationOut) -> bool:
         return not c.web or await request.app.state.shop.chat_state(c.chat_id) is not None
@@ -135,7 +141,7 @@ def create_inbox_router(require_api_key: Callable[..., None]) -> APIRouter:
             counts[c.state] = counts.get(c.state, 0) + 1
         items = sorted((c for c in found if filters.state in ("", c.state)), key=_order)
         return ConversationPage(
-            items=items[filters.offset : filters.offset + filters.limit], total=len(items), counts=counts
+            items=[await with_bot(ctx, c) for c in items[filters.offset : filters.offset + filters.limit]], total=len(items), counts=counts
         )
 
     @router.get("/{instance}/{chat_id}")

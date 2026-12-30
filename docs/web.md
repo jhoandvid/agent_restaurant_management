@@ -107,17 +107,20 @@ Se configura en `/panel/pagos`: cuentas (medio, número y titular) e indicacione
 pedidos entran directo como `nuevo`.
 
 1. Al confirmar, el pedido queda `por_pagar` y el cliente recibe el valor y las cuentas. Ese texto lo escribe el código, no el bot.
-2. El cliente envía el comprobante (foto, captura o PDF, máx. 5 MB) por WhatsApp o en la página de su pedido.
+2. El cliente envía el comprobante (foto, captura o PDF, máx. 5 MB) por WhatsApp, en la página de su pedido o en el chat web,
+   donde aparece el botón **Enviar comprobante** mientras el pedido lo espere.
 3. Con `ANTHROPIC_API_KEY`, Claude copia los datos de la imagen y el código compara valor, quien recibe, si está completada y
    si ya se usó en otro pedido. Si algo no cuadra, se le dice al cliente qué. Sin la clave, queda para revisarlo a mano.
+   Con `CLAUDE_CODE_OAUTH_TOKEN` se lee con tu suscripción, solo para probar tú: en `localhost` o, por WhatsApp, si tu número
+   es el único en `AGENT_ALLOWED_NUMBERS`.
 4. Alguien del equipo abre el pedido y toca **Pago validado**: entra como `nuevo` y el cliente recibe el agradecimiento. Con
    **No coincide** se le envía el motivo.
 
 - Una captura se puede falsificar: valida solo cuando veas el dinero en la cuenta. Nada se aprueba automáticamente.
 - Un pedido `por_pagar` no cuenta como venta ni se puede preparar. El cliente lo puede editar o cancelar mientras no haya un
   comprobante en revisión; después lo decide un encargado.
-- Si el bot está callado en ese chat (caso abierto, chat tomado o pausa), el comprobante no se registra: míralo en WhatsApp y
-  valida desde el pedido, que también permite hacerlo sin comprobante.
+- Si el bot está callado en ese chat (caso abierto, chat tomado o pausa), un comprobante de WhatsApp no se registra hasta que
+  el bot retome la conversación. Puedes verlo en WhatsApp y validar desde el pedido, que también lo permite sin comprobante.
 
 | Método | Ruta | Uso |
 |---|---|---|
@@ -144,6 +147,16 @@ El bot abre un **caso** cuando hace falta una persona, y deja de responder en es
 - Al editar, lo que ya estaba pedido conserva su precio; lo agregado va al precio de hoy.
 - El cliente solo puede cambiar pedidos hechos en su mismo navegador: con el enlace se ven, pero no se tocan.
 - Las palabras que cuentan como reclamo están en `agents/guided.py` (`case_reply`).
+
+### Si el equipo no responde
+
+Si un chat está en manos del equipo y el cliente lleva 10 minutos sin respuesta (`HUMAN_REPLY_MINUTES`; `0` lo desactiva), el
+bot se disculpa por la demora, contesta lo pendiente y sigue atendiendo.
+
+- El caso **sigue abierto y en rojo**: el bot acompaña, pero lo resuelve una persona. En el panel dice "Lo retomó el bot".
+- Si alguien del equipo escribe, desde donde sea, el bot vuelve a callar y el tiempo empieza de nuevo.
+- Si lo último del cliente fue una despedida ("ok, gracias"), el bot queda disponible sin escribir nada.
+- No aplica durante una pausa por saturación. En la web, `personal` no retoma chats: lo hace el guiado.
 
 ### Clientes que saturan al bot
 

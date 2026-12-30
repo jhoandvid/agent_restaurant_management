@@ -99,6 +99,7 @@ export function ConversationsPage() {
                       <span className="chat-row-tags">
                         <StateBadge conversation={c} />
                         {c.case && <span className="case-kind">{CASE_LABEL[c.case.kind]}{c.case.order_number ? ` · #${c.case.order_number}` : ""}</span>}
+                        {c.bot_back && <span className="case-kind">Lo retomó el bot</span>}
                         {c.pause && <span className="case-kind">{c.state === "saturated" ? `Pausa ${c.pause.level}` : `Saturó ${times(c.pause.level)}`}</span>}
                       </span>
                     )}

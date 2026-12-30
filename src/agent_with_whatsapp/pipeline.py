@@ -19,6 +19,7 @@ from .evolution.client import EvolutionError
 from .evolution.schemas import IncomingMessage
 from .shop import CustomerData, OrderDesk, OrderFilter
 from .shop.menu_pdf import menu_pdf_base64
+from .resume import apology
 
 if TYPE_CHECKING:
     from .config import Settings
@@ -90,6 +91,10 @@ async def process_batch(key: str, msgs: list[IncomingMessage], ctx: "Context") -
 
         last = msgs[-1]
         history = await bot_history(ctx, instance, chat_id)
+        resumed = [m for m in msgs if m.stored]
+        for _ in resumed:  # lo pendiente ya está guardado: va como mensaje nuevo, no como historial
+            if history and history[-1].role == "user":
+                history.pop()
         turn = Turn(
             instance=instance, chat_id=chat_id, number=last.number,
             contact_name=last.push_name, messages=msgs, history=history,
@@ -100,13 +105,16 @@ async def process_batch(key: str, msgs: list[IncomingMessage], ctx: "Context") -
         if last.phone:
             turn.customer = await ctx.shop.customer(last.phone)
             turn.orders = (await ctx.shop.orders(OrderFilter(phone=last.phone, limit=3))).items
-        _background(ctx.evolution.mark_as_read(chat_id, last.message_id, instance=instance))
+        if last.message_id:
+            _background(ctx.evolution.mark_as_read(chat_id, last.message_id, instance=instance))
         _background(ctx.evolution.send_presence(chat_id, "composing", delay=3000, instance=instance))
 
         assert ctx.agent is not None
         reply = await payments.from_whatsapp(ctx, turn) or await ctx.agent.reply(turn)
         if reply and reply.customer and last.phone:
             await _save_customer(last.phone, reply.customer, ctx)
+        if resumed and reply and reply.text:
+            reply.text = f"{apology(await ctx.store.case(instance, chat_id) is not None)}\n\n{reply.text}"
         sent_id, sent_text = await _deliver(reply, turn, ctx)
     except EvolutionError as exc:
         # 4xx (p. ej. número inexistente) no se arregla reintentando; 429/5xx sí
@@ -199,7 +207,8 @@ async def _send_generic_fallback(instance: str, chat_id: str, ctx: "Context") ->
 
 async def _store_user(msgs: list[IncomingMessage], ctx: "Context") -> None:
     for m in msgs:
-        await ctx.store.add(m.instance, m.remote_jid, "user", render_message(m), m.message_id)
+        if not m.stored:
+            await ctx.store.add(m.instance, m.remote_jid, "user", render_message(m), m.message_id)
 
 
 _tasks: set[asyncio.Task] = set()

@@ -362,3 +362,4 @@ textarea { resize: vertical; }
 .account { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
 .account label { display: grid; gap: 6px; font-weight: 600; font-size: .94rem; }
 .account .icon-button { justify-self: end; }
+.chat-receipt { margin-bottom: 10px; }

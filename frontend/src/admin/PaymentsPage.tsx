@@ -6,6 +6,11 @@ import { ErrorText } from "../components/ui";
 import type { Account, PaymentSettings } from "../types";
 import { PageTitle } from "./AdminLayout";
 
+const READER = {
+  api: "El sistema lee cada comprobante y le avisa al cliente si el valor o quien recibe no coinciden. Tú confirmas que el dinero llegó.",
+  personal: "Modo de prueba: los comprobantes se leen con tu suscripción de Claude solo en localhost o desde tu número. Los demás los comparas tú.",
+  "": "La lectura automática está apagada: falta ANTHROPIC_API_KEY en .env. Los comprobantes se reciben igual y los comparas tú.",
+};
 const EMPTY: Account = { method: "", number: "", holder: "" };
 
 export function PaymentsPage() {
@@ -55,9 +60,8 @@ function Settings({ saved }: { saved: PaymentSettings }) {
       {accounts.length < 6 && <button type="button" className="button" onClick={() => setAccounts((list) => [...list, EMPTY])}><Plus size={18} /> Agregar otra cuenta</button>}
       <label>Indicaciones (opcional)<textarea rows={2} maxLength={300} placeholder="Escribe tu número de pedido en la descripción" value={instructions} onChange={(e) => { save.reset(); setInstructions(e.target.value); }} /></label>
       <p className="note">
-        {saved.reads_receipts
-          ? "El sistema lee cada comprobante y le avisa al cliente si el valor o quien recibe no coinciden. Tú confirmas que el dinero llegó."
-          : "La lectura automática está apagada porque falta ANTHROPIC_API_KEY en .env. Los comprobantes se reciben igual y los comparas tú."}
+        {READER[saved.reader]}
+        {saved.reader === "personal" && !saved.reads_own_whatsapp && " Para probar por WhatsApp, pon solo tu número en AGENT_ALLOWED_NUMBERS."}
       </p>
       <ErrorText error={save.error} />
       {save.isSuccess && <p role="status">Cambios guardados.</p>}

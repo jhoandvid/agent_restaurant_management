@@ -3,26 +3,32 @@
 Las reglas y los textos están en shop/payments.py.
 """
 
+import asyncio
 import base64
 import logging
+import tempfile
 import time
-from collections.abc import Callable
-from typing import TYPE_CHECKING, Annotated, Any
+from collections.abc import AsyncIterator, Callable
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import anthropic
 import httpx
+from claude_agent_sdk import ResultMessage, query
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .agents.base import WEB, Reply, Turn
+from .agents.personal import is_owner, sdk_options
 from .config import Settings
 from .evolution.client import EvolutionError
+from .outbox import send
 from .shop import Order
 from .shop.models import PaymentState
 from .shop.payments import (
     UNPAID, Account, Chat, PaymentSettings, Reading, Receipt, approved_text, check, find_reuse, received_text, rejected_text,
 )
 from .shop.routes import MAX_IMAGE_BYTES, file_type, own_order, read_upload
+from .shop.session import is_local
 
 if TYPE_CHECKING:
     from .handlers import Context
@@ -55,8 +61,18 @@ _SCHEMA = {
 }
 
 
+def _content(mime: str, data: bytes) -> list[dict[str, Any]]:
+    source = {"type": "base64", "media_type": mime, "data": base64.b64encode(data).decode()}
+    return [
+        {"type": "document" if mime == "application/pdf" else "image", "source": source},
+        {"type": "text", "text": "Extrae los datos de este comprobante."},
+    ]
+
+
 class ReceiptReader:
-    """Lee el comprobante con Claude. Solo copia los datos: compararlos es trabajo del código."""
+    """Lee el comprobante con Claude y una API key. Solo copia los datos: compararlos es trabajo del código."""
+
+    mode: Literal["api", "personal"] = "api"
 
     def __init__(self, settings: Settings) -> None:
         self.model = settings.agent_model
@@ -67,14 +83,10 @@ class ReceiptReader:
 
     async def read(self, mime: str, data: bytes) -> Reading | None:
         """None si no se pudo: lo revisa una persona."""
-        source = {"type": "base64", "media_type": mime, "data": base64.b64encode(data).decode()}
         try:
             response = await self.client.beta.messages.create(
                 model=self.model, max_tokens=4096, system=_PROMPT,
-                messages=[{"role": "user", "content": [
-                    {"type": "document" if mime == "application/pdf" else "image", "source": source},
-                    {"type": "text", "text": "Extrae los datos de este comprobante."},
-                ]}],
+                messages=[{"role": "user", "content": _content(mime, data)}],  # type: ignore[typeddict-item]
                 output_config={"effort": "low", "format": {"type": "json_schema", "schema": _SCHEMA}},
             )
             if response.stop_reason != "end_turn":
@@ -83,6 +95,57 @@ class ReceiptReader:
         except Exception:  # el comprobante no se pierde: queda para revisión manual
             log.exception("No se pudo leer el comprobante")
             return None
+
+
+class PersonalReceiptReader:
+    """Lo mismo con la suscripción del agente personal. Solo para pruebas de su dueño: en la web abierta desde este
+    computador y, en WhatsApp, con su único número autorizado. Los demás comprobantes se revisan a mano."""
+
+    mode: Literal["api", "personal"] = "personal"
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self._home = tempfile.TemporaryDirectory(prefix="lector-comprobantes-")
+
+    async def close(self) -> None:
+        self._home.cleanup()
+
+    async def read(self, mime: str, data: bytes) -> Reading | None:
+        """None si no se pudo: lo revisa una persona."""
+        options = sdk_options(
+            self.settings, self._home.name, system_prompt=_PROMPT, effort="low", max_turns=4,
+            output_format={"type": "json_schema", "schema": _SCHEMA},
+        )
+
+        async def prompt() -> AsyncIterator[dict[str, Any]]:
+            yield {"type": "user", "message": {"role": "user", "content": _content(mime, data)}, "parent_tool_use_id": None}
+
+        result: ResultMessage | None = None
+        try:
+            async with asyncio.timeout(60):
+                async for message in query(prompt=prompt(), options=options):
+                    if isinstance(message, ResultMessage):
+                        result = message
+            if result is None or result.is_error or result.structured_output is None:
+                raise ValueError(f"Claude Code no devolvió los datos: {result.subtype if result else 'sin respuesta'}")
+            return Reading.model_validate(result.structured_output)
+        except Exception:  # el comprobante no se pierde: queda para revisión manual
+            log.exception("No se pudo leer el comprobante")
+            return None
+
+
+Reader = ReceiptReader | PersonalReceiptReader
+
+
+def load_reader(settings: Settings) -> Reader | None:
+    """Con API key sirve para todos los clientes; con la suscripción, solo para su dueño."""
+    if settings.anthropic_api_key:
+        return ReceiptReader(settings)
+    return PersonalReceiptReader(settings) if settings.claude_code_oauth_token else None
+
+
+def _personal(ctx: "Context") -> bool:
+    return ctx.receipts is not None and ctx.receipts.mode == "personal"
 
 
 async def submit(
@@ -123,7 +186,8 @@ async def from_whatsapp(ctx: "Context", turn: Turn) -> Reply | None:
         return Reply(text="No pude abrir la imagen. ¿Me la envías otra vez, por favor?")
     if len(data) > MAX_IMAGE_BYTES:
         return Reply(text="Ese archivo pesa demasiado. ¿Me envías una captura de pantalla del comprobante?")
-    _, text = await submit(ctx, waiting, data, chat=(turn.instance, turn.chat_id))
+    read = not _personal(ctx) or is_owner(ctx.settings, turn.number)
+    _, text = await submit(ctx, waiting, data, chat=(turn.instance, turn.chat_id), read=read)
     return Reply(text=text)
 
 
@@ -132,20 +196,7 @@ async def notify(ctx: "Context", order: Order, text: str) -> bool:
     chat = await ctx.shop.payments.chat(order.id)
     if chat is None:
         return False
-    instance, chat_id = chat
-    msg_id = None
-    try:
-        if instance != WEB:
-            await ctx.handoff.expect_bot_message(instance, chat_id, text)
-            res = await ctx.evolution.send_text(chat_id, text, instance=instance, delay=800)
-            msg_id = (res.get("key") or {}).get("id") if isinstance(res, dict) else None
-            if msg_id:
-                await ctx.handoff.mark_bot_message(instance, msg_id)
-        await ctx.store.add(instance, chat_id, "assistant", text, msg_id)
-    except Exception:  # el pago ya quedó revisado
-        log.exception("No se pudo avisar del pago del pedido #%s", order.number)
-        return False
-    return True
+    return await send(ctx, *chat, text)
 
 
 # ---------------- API ----------------
@@ -159,7 +210,8 @@ class PaymentOut(BaseModel):
 
 
 class SettingsOut(PaymentSettings):
-    reads_receipts: bool  # hay ANTHROPIC_API_KEY: el comprobante se compara solo
+    reader: Literal["", "api", "personal"]  # quién lee los comprobantes; vacío: solo el equipo
+    reads_own_whatsapp: bool  # con "personal": hay un único número autorizado
 
 
 class ReviewIn(BaseModel):
@@ -207,15 +259,26 @@ def create_payments_router(require_api_key: Callable[..., None]) -> APIRouter:
         data = await read_upload(request, "El comprobante")
         # La web es pública: pasado el límite diario ya no se lee con IA y queda para revisión manual
         read = await _allowed(ctx, f"web:receipts:{time.strftime('%Y%m%d')}", ctx.settings.web_chat_daily_limit, 86400)
+        read = read and (not _personal(ctx) or is_local(request))
         updated, message = await submit(ctx, [order], data, read=read)
         if updated is None:
             raise HTTPException(status_code=422, detail=message)
+        try:  # la conversación del chat queda completa, se envíe desde ahí o desde la página del pedido
+            await ctx.store.set_contact(WEB, desk.key, desk.memory.phone, desk.memory.name)
+            await ctx.store.add(WEB, desk.key, "user", f"📎 Comprobante del pedido #{order.number}")
+            await ctx.store.add(WEB, desk.key, "assistant", message)
+        except Exception:  # el comprobante ya está guardado
+            log.exception("No se pudo guardar el comprobante en el historial del chat")
         return await _out(request, updated)
 
     @admin.get("/payment-settings")
     async def get_settings(request: Request) -> SettingsOut:
         settings = await request.app.state.shop.payments.settings()
-        return SettingsOut(**settings.model_dump(), reads_receipts=request.app.state.ctx.receipts is not None)
+        ctx = request.app.state.ctx
+        return SettingsOut(
+            **settings.model_dump(), reader=ctx.receipts.mode if ctx.receipts else "",
+            reads_own_whatsapp=len(ctx.settings.allowed_numbers) == 1,
+        )
 
     @admin.put("/payment-settings", status_code=204)
     async def put_settings(body: PaymentSettings, request: Request) -> None:

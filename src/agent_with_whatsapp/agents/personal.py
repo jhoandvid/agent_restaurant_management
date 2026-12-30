@@ -20,6 +20,32 @@ log = logging.getLogger(__name__)
 _ROLE = {"user": "Cliente", "assistant": "Tú", "human": "Asesor humano"}
 
 
+def is_owner(settings: Settings, number: str) -> bool:
+    """El único número autorizado, el de quien tiene la suscripción."""
+    return settings.allowed_numbers == {number}
+
+
+def sdk_options(settings: Settings, home: str, **options: Any) -> ClaudeAgentOptions:
+    """Claude Code aislado: sin archivos, sin comandos y sin la configuración de este usuario."""
+    return ClaudeAgentOptions(
+        model=settings.agent_model,
+        tools=[],
+        strict_mcp_config=True,
+        permission_mode="dontAsk",
+        setting_sources=[],
+        cwd=home,
+        env={
+            "CLAUDE_CODE_OAUTH_TOKEN": settings.claude_code_oauth_token,
+            "ANTHROPIC_API_KEY": "",
+            "HOME": home,
+            "CLAUDE_CONFIG_DIR": home,
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        },
+        extra_args={"no-session-persistence": None},
+        **options,
+    )
+
+
 class PersonalAgent:
     local_only = True  # webchat.py: fuera de este computador responde el guiado
 
@@ -35,32 +61,19 @@ class PersonalAgent:
         self._home.cleanup()
 
     async def reply(self, turn: Turn) -> Reply | None:
-        if turn.instance != WEB and self.settings.allowed_numbers != {turn.number}:
+        if turn.instance != WEB and not is_owner(self.settings, turn.number):
             log.error("El agente personal solo responde a tu número: pon uno solo, el tuyo, en AGENT_ALLOWED_NUMBERS")
             return None
         transfer: dict[str, Any] = {}
         definitions = [*(ORDER_TOOLS if turn.desk else []), TRANSFER_TOOL, *([SHOW_TOOL] if turn.instance == WEB else [])]
-        options = ClaudeAgentOptions(
+        options = sdk_options(
+            self.settings, self._home.name,
             system_prompt=self.system_prompt,
-            model=self.settings.agent_model,
             effort=self.settings.agent_effort,  # type: ignore[arg-type]
             max_turns=MAX_STEPS,
             # Quien chatea no puede llegar a archivos ni comandos: solo existen las herramientas de pedidos
-            tools=[],
             mcp_servers={"pedidos": create_sdk_mcp_server("pedidos", tools=[self._tool(d, turn, transfer) for d in definitions])},
             allowed_tools=[f"mcp__pedidos__{d['name']}" for d in definitions],
-            strict_mcp_config=True,
-            permission_mode="dontAsk",
-            setting_sources=[],
-            cwd=self._home.name,
-            env={
-                "CLAUDE_CODE_OAUTH_TOKEN": self.settings.claude_code_oauth_token,
-                "ANTHROPIC_API_KEY": "",
-                "HOME": self._home.name,
-                "CLAUDE_CONFIG_DIR": self._home.name,
-                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-            },
-            extra_args={"no-session-persistence": None},
         )
         result: ResultMessage | None = None
         async for message in query(prompt=await _prompt(turn), options=options):

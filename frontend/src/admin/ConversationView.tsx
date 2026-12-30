@@ -72,6 +72,7 @@ export function ConversationView({ instance, chatId, onClose }: { instance: stri
           <strong>{CASE_LABEL[c.case.kind]}{c.case.order_number ? ` · Pedido #${c.case.order_number}` : ""}:</strong> {c.case.reason}
         </p>
       )}
+      {c.bot_back && <p className="case-note">Nadie respondió a tiempo y el bot retomó la conversación. El caso sigue abierto; si escribes, el bot vuelve a callar.</p>}
       {c.pause && c.state === "saturated" && (
         <p className="case-note">
           <strong>{PAUSE_LABEL[c.pause.reason]} ({times(c.pause.level)}):</strong> el bot no lee ni responde hasta el {when(c.pause.until)}. Si tomas el chat, lo atiendes tú.
