@@ -69,7 +69,7 @@ function Chat({ cart, count, total, change, replaceCart, onClose }: Props & { on
       setFresh((list) => [...list, { role: "assistant", text: reply.text, products: reply.products, order: reply.order, menuPdf: reply.menu_pdf }]);
       setOptions(reply.options);
       replaceCart(reply.cart);
-      if (reply.order) localStorage.setItem("order", reply.order.id);
+      queryClient.invalidateQueries({ queryKey: ["my-orders"] }); // pudo crear o cancelar uno
       queryClient.setQueryData<ChatHistory>(["chat"], (old) => ({
         messages: [...(old?.messages ?? []), { role: "user", text: message }, { role: "assistant", text: reply.text }],
         profile: reply.profile,
@@ -83,7 +83,7 @@ function Chat({ cart, count, total, change, replaceCart, onClose }: Props & { on
   const forget = useMutation({
     mutationFn: () => api("/chat", { method: "DELETE" }),
     onSuccess: () => {
-      localStorage.removeItem("order");
+      queryClient.setQueryData(["my-orders"], []);
       setPast([]);
       setFresh([]);
       setOptions(START);

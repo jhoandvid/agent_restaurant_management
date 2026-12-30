@@ -118,6 +118,17 @@ textarea { resize: vertical; }
 .timeline .done { color: var(--ink); }
 .timeline .current { color: var(--ink); font-weight: 700; }
 .cancelled { margin: 24px 0; padding: 14px 16px; border-radius: 10px; background: #fbdcda; color: #6f140f; }
+.my-orders-title { display: flex; align-items: center; gap: 8px; margin: 28px 0 12px; font-size: 1.2rem; }
+.my-orders { display: grid; gap: 12px; }
+.my-order { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); text-decoration: none; overflow-wrap: anywhere; }
+.my-order:hover { background: var(--wash); }
+.my-order-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 1.08rem; }
+.my-order-foot { display: flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
+.my-order-foot .muted { flex: 1; font-size: .92rem; }
+.progress { display: flex; gap: 4px; }
+.progress span { flex: 1; height: 5px; border-radius: 3px; background: var(--line); }
+.progress .on { background: var(--brand); }
+.my-orders-note { margin-top: 28px; font-size: .92rem; }
 
 /* Chat de pedidos */
 .chat-open { position: fixed; z-index: 2; right: 20px; bottom: 20px; min-height: 52px; border-radius: 26px; box-shadow: 0 6px 20px #12291f40; }

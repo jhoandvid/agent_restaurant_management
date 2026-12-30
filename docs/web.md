@@ -6,6 +6,7 @@ La sirve la misma app (puerto 7400): Docker la compila solo, así que basta con 
 | Página | Para quién | Qué hace |
 |---|---|---|
 | `/` | Clientes | Carta con fotos, carrito, pedido y chat para pedir conversando |
+| `/pedidos` | Clientes | Sus pedidos en curso y anteriores: los 20 últimos hechos en ese navegador |
 | `/pedido/{id}` | Clientes | Seguimiento del pedido |
 | `/panel` | Administración | Todos los pedidos: búsqueda, filtros, detalle, cambio de estado y ventas del día |
 | `/panel/clientes` | Administración | Clientes: nombre, teléfono, dirección e historial de pedidos |
@@ -41,6 +42,7 @@ make web       # compila; solo hace falta si corres la app fuera de docker
 | GET | `/api/products` | Productos disponibles |
 | POST | `/api/orders` | Crear un pedido |
 | GET / POST / DELETE | `/api/chat` | Conversación de este navegador / enviar `{"text", "cart"}` / olvidar los datos |
+| GET | `/api/orders` | Pedidos de este navegador (cookie de sesión), sin datos personales |
 | GET | `/api/orders/{id}` | Estado de un pedido (sin datos personales) |
 | GET / POST | `/api/admin/products` | Listar todos / crear |
 | PATCH / DELETE | `/api/admin/products/{id}` | Editar (solo los campos enviados) / eliminar |

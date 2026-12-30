@@ -6,7 +6,8 @@ import { ErrorText } from "../components/ui";
 import { money, steps, when } from "../format";
 import type { OrderStatus, OrderTracking } from "../types";
 
-const STEP: Record<OrderStatus, string> = {
+/** Estados como los lee el cliente. */
+export const STEP: Record<OrderStatus, string> = {
   nuevo: "Pedido recibido",
   preparando: "En preparación",
   listo: "Listo",
@@ -14,7 +15,7 @@ const STEP: Record<OrderStatus, string> = {
   entregado: "Entregado",
   cancelado: "Cancelado",
 };
-const finished = (status?: OrderStatus) => status === "entregado" || status === "cancelado";
+export const finished = (status?: OrderStatus) => status === "entregado" || status === "cancelado";
 
 export function TrackingPage() {
   const { id = "" } = useParams();
@@ -33,7 +34,7 @@ export function TrackingPage() {
       <title>{order ? `Pedido #${order.number} · ${name}` : name}</title>
       <header className="store-head"><h1>{name}</h1></header>
       <main className="tracking">
-        <Link className="back" to="/"><ArrowLeft size={18} /> Volver a la carta</Link>
+        <Link className="back" to="/pedidos"><ArrowLeft size={18} /> Mis pedidos</Link>
         {missing ? <p>No encontramos este pedido. Revisa que el enlace esté completo.</p> : <ErrorText error={error} />}
         {order && (
           <>

@@ -8,6 +8,8 @@ import { money } from "../format";
 import type { Product } from "../types";
 import { CartDrawer } from "./CartDrawer";
 import { ChatWidget, useSession } from "./ChatWidget";
+import { useMyOrders } from "./MyOrdersPage";
+import { finished } from "./TrackingPage";
 import { MAX_QUANTITY, useCart } from "./useCart";
 
 export function Quantity({ product, quantity, onChange }: { product: Product; quantity: number; onChange: (delta: number) => void }) {
@@ -55,7 +57,8 @@ export function StorePage() {
   const { cart, change, remove, clear, replace } = useCart();
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
-  const lastOrder = localStorage.getItem("order");
+  const { data: orders = [] } = useMyOrders();
+  const pending = orders.filter((o) => !finished(o.status)).length;
 
   const categories = [...new Set(products.map((p) => p.category))];
   const category = selected && categories.includes(selected) ? selected : null;
@@ -73,9 +76,9 @@ export function StorePage() {
         </button>
       </header>
       <main>
-        {lastOrder && (
-          <Link className="last-order" to={`/pedido/${lastOrder}`}>
-            Ver el estado de mi último pedido <ArrowRight size={18} />
+        {orders.length > 0 && (
+          <Link className="last-order" to="/pedidos">
+            {pending ? `Tienes ${pending} ${pending === 1 ? "pedido" : "pedidos"} en curso` : "Ver mis pedidos"} <ArrowRight size={18} />
           </Link>
         )}
         {categories.length > 0 && (

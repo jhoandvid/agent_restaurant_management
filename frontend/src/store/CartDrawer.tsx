@@ -26,9 +26,9 @@ export function CartDrawer({ profile, lines, total, change, remove, clear, onClo
   const send = useMutation({
     mutationFn: (json: object) => api<OrderTracking>("/orders", { method: "POST", json }),
     onSuccess: (order) => {
-      localStorage.setItem("order", order.id);
       clear();
       queryClient.invalidateQueries({ queryKey: ["chat"] });
+      queryClient.invalidateQueries({ queryKey: ["my-orders"] });
       navigate(`/pedido/${order.id}`);
     },
     onError: (error) => {

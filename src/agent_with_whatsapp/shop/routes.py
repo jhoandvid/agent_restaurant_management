@@ -1,6 +1,6 @@
 """Web y API del restaurante.
 
-Público:  /  ·  /pedido/{id}  ·  GET /api/store  ·  GET /api/products  ·  POST /api/orders  ·  GET /api/orders/{id}
+Público:  /  ·  /pedidos  ·  /pedido/{id}  ·  GET /api/store  ·  GET /api/products  ·  GET y POST /api/orders  ·  GET /api/orders/{id}
 Personal: /panel  ·  /api/admin/*  (header X-API-Key; el inventario está en inventory_routes.py)
 """
 
@@ -19,7 +19,7 @@ from .models import (
     Customer, CustomerFilter, CustomerPage, CustomerPatch, Order, OrderFilter, OrderIn, OrderPage, OrderTracking,
     Product, ProductIn, ProductPatch, StatusIn, Summary,
 )
-from .session import ensure_visitor
+from .session import current_visitor, ensure_visitor
 from .store import ProductsUnavailable, ShopStore
 
 log = logging.getLogger(__name__)
@@ -67,6 +67,7 @@ def create_router(restaurant_name: str, require_api_key: Callable[..., None]) ->
 
     # ---------------- Páginas (React decide qué mostrar según la ruta) ----------------
     @router.get("/")
+    @router.get("/pedidos")
     @router.get("/pedido/{path:path}")
     @router.get("/panel")
     @router.get("/panel/{path:path}")
@@ -110,6 +111,13 @@ def create_router(restaurant_name: str, require_api_key: Callable[..., None]) ->
         except Exception:  # el pedido ya está hecho
             log.exception("No se pudo guardar la sesión web")
         return order
+
+    @router.get("/api/orders", response_model=list[OrderTracking])
+    async def my_orders(shop: Shop, request: Request, response: Response) -> Any:
+        """Últimos pedidos hechos en este navegador (cookie). Nunca por teléfono: la web no comprueba de quién es."""
+        response.headers["Cache-Control"] = "no-store"
+        key = current_visitor(request)
+        return await (await OrderDesk.open(shop, key)).orders(20) if key else []
 
     @router.get("/api/orders/{order_id}", response_model=OrderTracking)
     async def track_order(order_id: str, shop: Shop) -> Any:

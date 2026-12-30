@@ -10,6 +10,7 @@ import { InventoryPage } from "./admin/InventoryPage";
 import { OrdersPage } from "./admin/OrdersPage";
 import { ProductsPage } from "./admin/ProductsPage";
 import { ApiError } from "./api";
+import { MyOrdersPage } from "./store/MyOrdersPage";
 import { StorePage } from "./store/StorePage";
 import { TrackingPage } from "./store/TrackingPage";
 
@@ -28,6 +29,7 @@ createRoot(document.getElementById("root")!).render(
       <BrowserRouter>
         <Routes>
           <Route path="/" element={<StorePage />} />
+          <Route path="/pedidos" element={<MyOrdersPage />} />
           <Route path="/pedido/:id" element={<TrackingPage />} />
           <Route path="/panel" element={<AdminLayout />}>
             <Route index element={<OrdersPage />} />

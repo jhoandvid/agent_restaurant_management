@@ -30,7 +30,7 @@ def test_pages_are_served(client, tmp_path, monkeypatch):
     monkeypatch.setattr(routes, "WEB_DIR", tmp_path)
     assert client.get("/").status_code == 503  # sin compilar: aviso claro
     (tmp_path / "index.html").write_text("<div id=root></div>")
-    for path in ("/", "/panel", "/panel/productos", "/pedido/abc"):
+    for path in ("/", "/panel", "/panel/productos", "/pedidos", "/pedido/abc"):
         assert client.get(path).status_code == 200
     assert client.get("/api/no-existe").status_code == 404
 
@@ -104,6 +104,19 @@ def test_order_status_changes(client):
     assert client.patch(url, json={"status": "inventado"}, headers=ADMIN).status_code == 422
     assert client.patch(url, json={"status": "preparando"}, headers=ADMIN).status_code == 200
     assert client.get(f"/api/orders/{oid}").json()["status"] == "preparando"
+
+
+def test_each_browser_lists_only_its_own_orders(client):
+    ids = [client.post("/api/orders", json=order()).json()["id"] for _ in range(2)]
+    client.patch(f"/api/admin/orders/{ids[0]}", json={"status": "en_camino"}, headers=ADMIN)
+    mine = client.get("/api/orders").json()
+    assert [(o["id"], o["status"]) for o in mine] == [(ids[1], "nuevo"), (ids[0], "en_camino")]
+    assert not {"phone", "address", "customer_name"} & mine[0].keys()
+    # Otro navegador no los ve, ni siquiera después de pedir con el mismo teléfono
+    other = TestClient(app)
+    assert other.get("/api/orders").json() == []
+    third = other.post("/api/orders", json=order()).json()["id"]
+    assert [o["id"] for o in other.get("/api/orders").json()] == [third]
 
 
 def test_product_lifecycle_and_photo(client):
