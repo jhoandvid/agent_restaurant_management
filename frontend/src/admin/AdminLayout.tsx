@@ -3,6 +3,7 @@ import { Boxes, ClipboardList, ExternalLink, LogOut, MessagesSquare, Users, Uten
 import { type FormEvent } from "react";
 import { NavLink, Outlet } from "react-router";
 import { ApiError, admin, api, setKey, useKey, useStoreName } from "../api";
+import { SHOW_INVENTORY } from "../features";
 import { ErrorText } from "../components/ui";
 import type { Summary } from "../types";
 
@@ -81,10 +82,12 @@ function Shell() {
           </NavLink>
           <NavLink to="/panel/clientes"><Users size={20} /> Clientes</NavLink>
           <NavLink to="/panel/productos"><UtensilsCrossed size={20} /> Productos</NavLink>
-          <NavLink to="/panel/inventario">
-            <Boxes size={20} /> Inventario
-            {!!summary?.low_stock && <span className="count" title="Insumos por comprar">{summary.low_stock}</span>}
-          </NavLink>
+          {SHOW_INVENTORY && (
+            <NavLink to="/panel/inventario">
+              <Boxes size={20} /> Inventario
+              {!!summary?.low_stock && <span className="count" title="Insumos por comprar">{summary.low_stock}</span>}
+            </NavLink>
+          )}
         </nav>
         <div className="sidebar-foot">
           <a href="/" target="_blank" rel="noreferrer"><ExternalLink size={20} /> <span>Ver carta</span></a>

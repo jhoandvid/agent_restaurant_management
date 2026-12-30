@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
 import { admin } from "../api";
 import { Drawer, ErrorText, Photo } from "../components/ui";
+import { SHOW_INVENTORY } from "../features";
 import type { Product } from "../types";
 import { RecipeEditor } from "./RecipeEditor";
 
@@ -77,7 +78,7 @@ export function ProductDrawer({ product, categories, onClose }: { product: Produ
           </button>
         )}
       </form>
-      {product ? <RecipeEditor product={product} /> : <p className="muted recipe-hint">Después de guardarlo, edítalo para agregar su receta.</p>}
+      {SHOW_INVENTORY && (product ? <RecipeEditor product={product} /> : <p className="muted recipe-hint">Después de guardarlo, edítalo para agregar su receta.</p>)}
     </Drawer>
   );
 }

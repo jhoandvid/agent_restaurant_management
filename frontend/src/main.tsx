@@ -11,6 +11,7 @@ import { InventoryPage } from "./admin/InventoryPage";
 import { OrdersPage } from "./admin/OrdersPage";
 import { ProductsPage } from "./admin/ProductsPage";
 import { ApiError } from "./api";
+import { SHOW_INVENTORY } from "./features";
 import { MyOrdersPage } from "./store/MyOrdersPage";
 import { StorePage } from "./store/StorePage";
 import { TrackingPage } from "./store/TrackingPage";
@@ -36,7 +37,7 @@ createRoot(document.getElementById("root")!).render(
             <Route index element={<OrdersPage />} />
             <Route path="conversaciones" element={<ConversationsPage />} />
             <Route path="clientes" element={<CustomersPage />} />
-            <Route path="inventario" element={<InventoryPage />} />
+            {SHOW_INVENTORY && <Route path="inventario" element={<InventoryPage />} />}
             <Route path="productos" element={<ProductsPage />} />
             <Route path="*" element={<Navigate to="/panel" replace />} />
           </Route>

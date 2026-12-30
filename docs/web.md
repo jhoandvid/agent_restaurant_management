@@ -12,7 +12,7 @@ La sirve la misma app (puerto 7400): Docker la compila solo, así que basta con 
 | `/panel/conversaciones` | Administración | Chats de WhatsApp y de la web, con los que requieren atención en rojo; responder y resolver |
 | `/panel/clientes` | Administración | Clientes: nombre, teléfono, dirección e historial de pedidos |
 | `/panel/productos` | Administración | Crear, editar, marcar agotado y eliminar productos con foto y receta |
-| `/panel/inventario` | Administración | Materia prima: existencias, compras, pérdidas, conteos y qué falta comprar |
+| `/panel/inventario` | Administración | Oculto por ahora (ver [Inventario](#inventario)). Materia prima: existencias, compras, pérdidas, conteos y qué falta comprar |
 
 `/panel` pide la clave `APP_API_KEY` del `.env`. Se guarda solo en esa pestaña del navegador.
 El nombre que ven los clientes se cambia con `RESTAURANT_NAME`.
@@ -152,6 +152,9 @@ El dato más reciente que escribe el cliente por WhatsApp reemplaza al anterior.
 definido `AGENT_ALLOWED_NUMBERS`, los demás números. Funciona también con `AGENT=none` y mientras atiende un humano.
 
 ## Inventario
+
+> Oculto en el panel por ahora, junto con las recetas. Para mostrarlo: `SHOW_INVENTORY = true` en
+> `frontend/src/features.ts` y `make restart-app`. La API y los datos siguen activos.
 
 Las existencias solo cambian con un movimiento, y todos quedan en el historial del insumo:
 
