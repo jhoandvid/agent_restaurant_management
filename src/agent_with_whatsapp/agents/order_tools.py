@@ -5,6 +5,7 @@ import logging
 from typing import Any
 
 from ..shop import DeskError, Order, OrderDesk
+from ..shop.desk import Cart, money
 
 log = logging.getLogger(__name__)
 
@@ -15,14 +16,20 @@ sus datos, su carrito y sus últimos pedidos: la escribe el sistema, úsala y no
 
 - Productos, precios y disponibilidad salen solo de get_menu. No inventes ninguno.
 - Si el cliente quiere ver el menú o la carta, usa send_menu: le llega en PDF con tu mensaje. No la escribas completa.
+- Nunca sumes, multipliques ni estimes precios. Toda cifra que escribas debe venir tal cual de una herramienta o de la
+  ficha. Para "¿cuánto valen 3 de estos?" usa calculate_total. No calcules descuentos, domicilio, propina ni vueltas.
 - Actualiza el carrito apenas el cliente pida, cambie o quite algo.
 - Guarda con save_customer el nombre, la dirección o el teléfono en cuanto los diga. Pide solo lo que falte en la ficha.
 - Si es a domicilio y la ficha ya trae dirección, no la vuelvas a pedir: dile cuál tienes registrada y pregúntale si se lo
   envías ahí. Si quiere otra solo por esta vez, pásala en place_order sin guardarla.
-- Antes de place_order muestra un resumen (productos, total, entrega y dirección) y espera a que lo acepte. Un "sí" a otra
-  pregunta no es la confirmación del pedido.
+- Antes de place_order usa show_total: el sistema añade al final de tu mensaje los productos y el total, así que no los
+  repitas. Escribe tú la entrega y la dirección, pregunta si lo confirma y espera a que lo acepte en otro mensaje. Un "sí"
+  a otra pregunta no es la confirmación del pedido.
 - No digas que un pedido quedó hecho o cancelado si la herramienta no lo confirmó. Al terminar, da el número de pedido.
-- Solo se puede cancelar un pedido "nuevo". Confirma cuál antes de cancelarlo.
+- Un pedido "nuevo" lo puedes cancelar (cancel_order) o cambiar (edit_order). Confirma antes cuál y qué cambia.
+- Si ya entró a cocina (preparando, listo o en_camino) no se cancela ni se cambia por aquí: usa transfer_to_human con
+  kind "cancelacion" o "cambio" y dile que lo revisará un encargado. No prometas que se podrá.
+- Ante una queja o reclamo discúlpate, pregunta qué pasó si no lo dijo y usa transfer_to_human con kind "reclamo".
 - No tomas pagos ni pides datos de tarjetas."""
 
 
@@ -43,8 +50,26 @@ ORDER_TOOLS = [
     _tool("get_menu", "Carta actual: id, nombre, descripción, categoría y precio en pesos de lo disponible."),
     _tool("send_menu", "Envía al cliente la carta completa en PDF junto con tu respuesta."),
     _tool(
-        "update_cart", "Deja un producto del carrito en la cantidad indicada (no la suma). 0 lo quita. Devuelve el carrito.",
+        "update_cart", "Deja un producto del carrito en la cantidad indicada (no la suma). 0 lo quita. Devuelve el carrito "
+        "con subtotales y total ya calculados.",
         product_id=_INT, quantity=_INT,
+    ),
+    _tool(
+        "calculate_total",
+        "Calcula cuánto costarían unos productos con los precios de la carta, sin tocar el carrito. Úsala para cualquier "
+        "pregunta de cuánto vale algo; nunca hagas la cuenta tú.",
+        items={
+            "type": "array",
+            "items": {
+                "type": "object", "properties": {"product_id": _INT, "quantity": _INT},
+                "required": ["product_id", "quantity"], "additionalProperties": False,
+            },
+        },
+    ),
+    _tool(
+        "show_total",
+        "Añade al final de tu respuesta el desglose del carrito con el total, calculado por el sistema. Obligatoria antes "
+        "de place_order.",
     ),
     _tool(
         "save_customer",
@@ -55,13 +80,17 @@ ORDER_TOOLS = [
         phone={**_TEXT, "description": "Solo en la web; en WhatsApp ya se conoce."},
     ),
     _tool(
-        "place_order", "Crea el pedido con lo que hay en el carrito. Solo después de que el cliente acepte el resumen.",
+        "place_order", "Crea el pedido con lo que hay en el carrito. Solo después de que el cliente "
+        "acepte lo que se le mostró con show_total; si algo cambió desde entonces, se rechaza.",
         delivery={"type": "string", "enum": ["domicilio", "recoger"]},
         address={**_TEXT, "description": "Dirección que aceptó el cliente. Vacío si recoge."},
         notes={**_TEXT, "description": "Indicaciones para cocina o entrega, o vacío."},
-        expected_total={**_INT, "description": "Total en pesos que aceptó el cliente."},
     ),
     _tool("get_orders", "Últimos pedidos de este cliente con su estado."),
+    _tool(
+        "edit_order", "Deja un producto de un pedido ya hecho en la cantidad indicada; 0 lo quita. Solo si sigue nuevo.",
+        order_number=_INT, product_id=_INT, quantity=_INT,
+    ),
     _tool("cancel_order", "Cancela un pedido del cliente que siga en estado nuevo.", order_number=_INT),
 ]
 
@@ -91,17 +120,24 @@ async def _run(desk: OrderDesk, name: str, data: dict[str, Any]) -> Any:
             desk.send_menu = True
             return "Se enviará con tu respuesta"
         case "update_cart":
-            return (await desk.set_quantity(data["product_id"], data["quantity"])).model_dump()
+            return _cart(await desk.set_quantity(data["product_id"], data["quantity"]))
+        case "calculate_total":
+            return _cart(await desk.calculate([(i["product_id"], i["quantity"]) for i in data["items"]]))
+        case "show_total":
+            cart = await desk.cart()
+            if not cart.lines:
+                raise DeskError("El carrito está vacío.")
+            desk.show_total = True
+            return {"aviso": "Se añadirá al final de tu respuesta; no lo repitas", **_cart(cart)}
         case "save_customer":
             await desk.save_customer(data["name"], data["address"], data["phone"])
             return "Guardado"
         case "place_order":
-            order = await desk.place(
-                data["delivery"], address=data["address"], notes=data["notes"], expected_total=data["expected_total"]
-            )
-            return _order(order)
+            return _order(await desk.place(data["delivery"], address=data["address"], notes=data["notes"]))
         case "get_orders":
             return [_order(o) for o in await desk.orders()]
+        case "edit_order":
+            return _order(await desk.set_order_quantity(data["order_number"], data["product_id"], data["quantity"]))
         case "cancel_order":
             return _order(await desk.cancel(data["order_number"]))
         case "show_to_customer":
@@ -112,9 +148,21 @@ async def _run(desk: OrderDesk, name: str, data: dict[str, Any]) -> Any:
     raise DeskError(f"No existe la herramienta {name}")
 
 
+def _cart(cart: Cart) -> dict[str, Any]:
+    """Con las cuentas hechas y en el formato que lee el cliente: al modelo no le queda nada por calcular."""
+    return {
+        "lines": [
+            {"product_id": i.product_id, "name": i.name, "quantity": i.quantity, "price": money(i.price),
+             "subtotal": money(i.price * i.quantity)}
+            for i in cart.lines
+        ],
+        "total": money(cart.total), "removed": cart.removed,
+    }
+
+
 def _order(order: Order) -> dict[str, Any]:
     return {
-        "number": order.number, "status": order.status, "delivery": order.delivery, "total": order.total,
+        "number": order.number, "status": order.status, "delivery": order.delivery, "total": money(order.total),
         "created_at": f"{order.created_at:%Y-%m-%d %H:%M} UTC",
         "items": [f"{i.quantity} x {i.name} (id {i.product_id})" for i in order.items],
     }
@@ -126,7 +174,7 @@ async def customer_card(desk: OrderDesk) -> str:
     card = {
         "canal": "WhatsApp" if desk.verified else "sin teléfono verificado",
         "nombre": m.name or None, "telefono": m.phone or None, "direccion_registrada": m.address or None,
-        "carrito": [f"{i.quantity} x {i.name} (id {i.product_id})" for i in cart.lines], "total_carrito": cart.total,
+        "carrito": [f"{i.quantity} x {i.name} (id {i.product_id})" for i in cart.lines], "total_carrito": money(cart.total),
         "ultimos_pedidos": [_order(o) for o in await desk.orders(3)],
     }
     if cart.removed:

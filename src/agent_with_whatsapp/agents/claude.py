@@ -24,18 +24,24 @@ TRANSFER_TOOL: dict[str, Any] = {
     "name": "transfer_to_human",
     "description": (
         "Transfiere la conversación a un asesor humano y deja de responder en este chat. "
-        "Úsala cuando el cliente pida una persona, esté molesto, o la consulta esté fuera de tu alcance."
+        "Úsala cuando el cliente pida una persona, tenga una queja o reclamo, quiera cancelar o cambiar un pedido que ya "
+        "entró a cocina, o la consulta esté fuera de tu alcance."
     ),
     "input_schema": {
         "type": "object",
         "properties": {
+            "kind": {
+                "type": "string", "enum": ["cancelacion", "cambio", "reclamo", "humano"],
+                "description": "humano = pide una persona o cualquier otro motivo.",
+            },
+            "order_number": {"type": "integer", "description": "Pedido del que se trata, o 0 si no es de uno."},
             "reason": {"type": "string", "description": "Motivo breve, visible para el asesor."},
             "message_to_customer": {
                 "type": "string",
                 "description": "Mensaje corto para el cliente avisando del traspaso.",
             },
         },
-        "required": ["reason", "message_to_customer"],
+        "required": ["kind", "order_number", "reason", "message_to_customer"],
         "additionalProperties": False,
     },
     "strict": True,
@@ -62,8 +68,7 @@ class ClaudeAgent:
     async def reply(self, turn: Turn) -> Reply | None:
         desk = turn.desk
         messages = build_messages(turn, await customer_card(desk) if desk else "")
-        # En la web no hay un asesor que reciba el chat
-        tools = [*(ORDER_TOOLS if desk else []), SHOW_TOOL if turn.instance == WEB else TRANSFER_TOOL]
+        tools = [*(ORDER_TOOLS if desk else []), TRANSFER_TOOL, *([SHOW_TOOL] if turn.instance == WEB else [])]
         text: str | None = None
         for _ in range(MAX_STEPS):
             response = await self.client.beta.messages.create(
@@ -103,11 +108,7 @@ class ClaudeAgent:
                     {"type": "tool_result", "tool_use_id": block.id, "content": content, "is_error": failed}
                 )
             if transfer is not None:
-                return Reply(
-                    text=transfer.get("message_to_customer") or text,
-                    handoff=True,
-                    handoff_reason=transfer.get("reason"),
-                )
+                return transfer_reply(transfer, text)
             messages += [{"role": "assistant", "content": response.content}, {"role": "user", "content": results}]
 
         if response.stop_reason == "max_tokens":
@@ -115,7 +116,14 @@ class ClaudeAgent:
         if not text:
             log.warning("Claude no devolvió texto: se envía el mensaje genérico")
             text = self.settings.agent_generic_message
-        return Reply(text=text)
+        return Reply(text=await turn.desk.with_total(text) if turn.desk else text)
+
+
+def transfer_reply(data: dict[str, Any], text: str | None = None) -> Reply:
+    return Reply(
+        text=data.get("message_to_customer") or text, handoff=True, handoff_reason=data.get("reason"),
+        case_kind=data.get("kind"), order_number=data.get("order_number") or None,
+    )
 
 
 def build_messages(turn: Turn, card: str = "") -> list[dict[str, Any]]:

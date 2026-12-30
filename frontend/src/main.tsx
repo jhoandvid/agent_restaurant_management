@@ -5,6 +5,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { AdminLayout } from "./admin/AdminLayout";
+import { ConversationsPage } from "./admin/ConversationsPage";
 import { CustomersPage } from "./admin/CustomersPage";
 import { InventoryPage } from "./admin/InventoryPage";
 import { OrdersPage } from "./admin/OrdersPage";
@@ -33,6 +34,7 @@ createRoot(document.getElementById("root")!).render(
           <Route path="/pedido/:id" element={<TrackingPage />} />
           <Route path="/panel" element={<AdminLayout />}>
             <Route index element={<OrdersPage />} />
+            <Route path="conversaciones" element={<ConversationsPage />} />
             <Route path="clientes" element={<CustomersPage />} />
             <Route path="inventario" element={<InventoryPage />} />
             <Route path="productos" element={<ProductsPage />} />

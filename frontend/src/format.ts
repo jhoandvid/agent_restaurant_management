@@ -1,4 +1,4 @@
-import type { Customer, Ingredient, OrderStatus, OrderTracking, Unit } from "./types";
+import type { CaseKind, Conversation, ConversationState, Customer, Ingredient, OrderStatus, OrderTracking, Unit } from "./types";
 
 const pesos = new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 });
 const dateTime = new Intl.DateTimeFormat("es-CO", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
@@ -46,4 +46,35 @@ export function nextStep(order: OrderTracking): { status: OrderStatus; label: st
   const index = path.indexOf(order.status);
   const status = index >= 0 ? path[index + 1] : undefined;
   return status ? { status, label: ACTION[status]! } : null;
+}
+
+// ---------------- Conversaciones ----------------
+export const CASE_LABEL: Record<CaseKind, string> = {
+  cancelacion: "Cancelación",
+  cambio: "Cambio",
+  reclamo: "Queja o reclamo",
+  humano: "Pide una persona",
+};
+export const STATE_LABEL: Record<ConversationState, string> = {
+  attention: "Requiere atención",
+  in_progress: "En atención",
+  taken: "Lo lleva el equipo",
+  normal: "Con el bot",
+};
+export const contactName = (c: Conversation) => c.name || c.phone || (c.web ? "Cliente de la web" : "Cliente de WhatsApp");
+
+const ATTACHMENT: Record<string, string> = {
+  audioMessage: "Audio", imageMessage: "Foto", videoMessage: "Video", stickerMessage: "Sticker", documentMessage: "Documento",
+  locationMessage: "Ubicación", contactMessage: "Contacto",
+};
+/** Los adjuntos sin texto se guardan como [audioMessage]. */
+export const readable = (text: string) => text.replace(/^\[(\w+)\]$/gm, (all, type) => (ATTACHMENT[type] ? `[${ATTACHMENT[type]}: ábrelo en WhatsApp]` : all));
+
+export function waiting(iso: string): string {
+  const minutes = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60_000));
+  if (minutes < 1) return "un momento";
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} h`;
+  const days = Math.floor(minutes / 1440);
+  return `${days} ${days === 1 ? "día" : "días"}`;
 }

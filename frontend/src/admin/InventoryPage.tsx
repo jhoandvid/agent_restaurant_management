@@ -5,6 +5,7 @@ import { admin } from "../api";
 import { ErrorText } from "../components/ui";
 import { money, quantity, stockLevel } from "../format";
 import type { Ingredient, InventoryPage as Inventory } from "../types";
+import { PageTitle } from "./AdminLayout";
 import { IngredientDrawer } from "./IngredientDrawer";
 
 const LEVEL = { out: "Agotado", low: "Comprar", ok: "Suficiente" };
@@ -39,7 +40,7 @@ export function InventoryPage() {
 
   return (
     <>
-      <title>Inventario</title>
+      <PageTitle>Inventario</PageTitle>
       <div className="page-head">
         <h1>Inventario</h1>
         <button type="button" className="button primary" onClick={() => setOpen("new")}><Plus size={18} /> Agregar insumo</button>

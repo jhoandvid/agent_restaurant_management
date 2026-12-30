@@ -1,16 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, FileText, MessageCircle, Send, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { api } from "../api";
 import { ErrorText, Photo } from "../components/ui";
 import { money } from "../format";
-import type { ChatHistory, ChatReply, OrderTracking, Product } from "../types";
+import type { ChatHistory, ChatReply, OrderTracking, Product, Role } from "../types";
 import { Quantity } from "./StorePage";
 import type { Cart } from "./useCart";
 
 interface Bubble {
-  role: "user" | "assistant";
+  role: Role;
   text: string;
   products?: Product[];
   order?: OrderTracking | null;
@@ -29,10 +29,17 @@ const START = ["Ver carta", "Mis pedidos"];
 
 /** Conversación y datos que recuerda este navegador (cookie de sesión, ver webchat.py). */
 export const useSession = (enabled = true) =>
-  useQuery({ queryKey: ["chat"], queryFn: () => api<ChatHistory>("/chat"), staleTime: Infinity, enabled });
+  useQuery({ queryKey: ["chat"], queryFn: () => api<ChatHistory>("/chat"), staleTime: Infinity, enabled,
+    refetchInterval: (query) => (query.state.data?.attended ? 5_000 : false), // responde una persona: puede escribir en cualquier momento
+  });
+
+const lastHuman = (history?: ChatHistory) => Math.max(0, ...(history?.messages ?? []).filter((m) => m.role === "human" && m.at).map((m) => Date.parse(m.at!)));
 
 export function ChatWidget({ cart, count, total, change, replaceCart }: Props) {
-  const [open, setOpen] = useState(false);
+  const [params] = useSearchParams();
+  const [open, setOpen] = useState(params.has("chat"));
+  const { data: session } = useSession();
+  const answered = session?.attended && session.messages.at(-1)?.role === "human";
   const opener = useRef<HTMLButtonElement>(null);
   const close = () => {
     setOpen(false);
@@ -42,7 +49,7 @@ export function ChatWidget({ cart, count, total, change, replaceCart }: Props) {
     <Chat {...{ cart, count, total, change, replaceCart }} onClose={close} />
   ) : (
     <button ref={opener} type="button" className={`button primary chat-open ${count ? "above-cart" : ""}`} onClick={() => setOpen(true)}>
-      <MessageCircle size={20} /> Pedir por chat
+      <MessageCircle size={20} /> {answered ? "Te respondieron" : "Pedir por chat"}
     </button>
   );
 }
@@ -58,6 +65,18 @@ function Chat({ cart, count, total, change, replaceCart, onClose }: Props & { on
   // El historial de esta apertura no cambia aunque la consulta se actualice: lo nuevo ya está en `fresh`
   const [past, setPast] = useState<Bubble[] | null>(null);
   if (past === null && session.data) setPast(session.data.messages);
+  // Lo que escribe el equipo llega con la consulta periódica
+  const seenHuman = useRef<number | null>(null);
+  useEffect(() => {
+    if (!session.data) return;
+    const newest = lastHuman(session.data);
+    const since = seenHuman.current;
+    seenHuman.current = Math.max(newest, since ?? 0);
+    if (since === null || newest <= since) return;
+    const arrived = session.data.messages.filter((m) => m.role === "human" && m.at && Date.parse(m.at) > since);
+    setFresh((list) => [...list, ...arrived]);
+  }, [session.data]);
+  const attended = session.data?.attended;
 
   const send = useMutation({
     mutationFn: (message: string) => api<ChatReply>("/chat", { method: "POST", json: { text: message, cart } }),
@@ -66,13 +85,14 @@ function Chat({ cart, count, total, change, replaceCart, onClose }: Props & { on
       setText("");
     },
     onSuccess: (reply, message) => {
-      setFresh((list) => [...list, { role: "assistant", text: reply.text, products: reply.products, order: reply.order, menuPdf: reply.menu_pdf }]);
+      if (reply.text) setFresh((list) => [...list, { role: "assistant", text: reply.text, products: reply.products, order: reply.order, menuPdf: reply.menu_pdf }]);
       setOptions(reply.options);
       replaceCart(reply.cart);
       queryClient.invalidateQueries({ queryKey: ["my-orders"] }); // pudo crear o cancelar uno
       queryClient.setQueryData<ChatHistory>(["chat"], (old) => ({
-        messages: [...(old?.messages ?? []), { role: "user", text: message }, { role: "assistant", text: reply.text }],
+        messages: [...(old?.messages ?? []), { role: "user", text: message }, ...(reply.text ? [{ role: "assistant" as const, text: reply.text }] : [])],
         profile: reply.profile,
+        attended: reply.attended,
       }));
     },
     onError: (_, message) => {
@@ -123,7 +143,8 @@ function Chat({ cart, count, total, change, replaceCart, onClose }: Props & { on
         <p className="bubble">Hola 👋 Escribe lo que quieres pedir, por ejemplo “2 hamburguesas y una limonada”.</p>
         {bubbles.map((bubble, i) => (
           <div key={i} className="chat-turn">
-            <p className={`bubble ${bubble.role === "user" ? "mine" : ""}`}>{bubble.text}</p>
+            {bubble.role === "human" && <small className="muted">Equipo del restaurante</small>}
+            <p className={`bubble ${bubble.role === "user" ? "mine" : bubble.role}`}>{bubble.text}</p>
             {bubble.menuPdf && (
               <a className="last-order" href={bubble.menuPdf} target="_blank" rel="noreferrer">Ver la carta en PDF <FileText size={18} /></a>
             )}
@@ -145,17 +166,18 @@ function Chat({ cart, count, total, change, replaceCart, onClose }: Props & { on
           </div>
         ))}
         {send.isPending && <p className="bubble typing" aria-label="Escribiendo"><span /><span /><span /></p>}
+        {attended && <p className="attended" role="status">Te está atendiendo una persona del equipo. Su respuesta aparecerá aquí.</p>}
         <ErrorText error={send.error ?? forget.error ?? session.error} />
         <div ref={end} />
       </div>
 
       <footer className="chat-foot">
-        {options.length > 0 && !send.isPending && (
+        {options.length > 0 && !send.isPending && !attended && (
           <div className="chips" role="group" aria-label="Respuestas rápidas">
             {options.map((option) => <button key={option} type="button" onClick={() => say(option)}>{option}</button>)}
           </div>
         )}
-        {count > 0 && (options === START || !!bubbles.at(-1)?.products?.length) && !options.includes("Finalizar pedido") && (
+        {count > 0 && !attended && (options === START || !!bubbles.at(-1)?.products?.length) && !options.includes("Finalizar pedido") && (
           <button type="button" className="button wide chat-cart" disabled={send.isPending} onClick={() => say("Finalizar pedido")}>
             <span>Finalizar pedido ({count})</span><strong>{money(total)}</strong>
           </button>

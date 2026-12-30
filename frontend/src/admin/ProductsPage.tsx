@@ -5,6 +5,7 @@ import { admin } from "../api";
 import { ErrorText, Photo } from "../components/ui";
 import { money } from "../format";
 import type { Product } from "../types";
+import { PageTitle } from "./AdminLayout";
 import { ProductDrawer } from "./ProductDrawer";
 
 export function ProductsPage() {
@@ -24,7 +25,7 @@ export function ProductsPage() {
 
   return (
     <>
-      <title>Productos</title>
+      <PageTitle>Productos</PageTitle>
       <div className="page-head">
         <h1>Productos</h1>
         <button type="button" className="button primary" onClick={() => setEditing("new")}><Plus size={18} /> Agregar producto</button>

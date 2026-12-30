@@ -28,9 +28,12 @@ export interface Profile {
   address: string;
 }
 
+export type Role = "user" | "assistant" | "human";
+
 export interface ChatHistory {
-  messages: { role: "user" | "assistant"; text: string }[];
+  messages: { role: Role; text: string; at?: string | null }[];
   profile: Profile;
+  attended: boolean;
 }
 
 export interface ChatReply {
@@ -41,6 +44,7 @@ export interface ChatReply {
   order: OrderTracking | null;
   profile: Profile;
   menu_pdf: string | null;
+  attended: boolean;
 }
 
 export interface Order extends OrderTracking {
@@ -79,6 +83,39 @@ export interface Summary {
   orders: number;
   sales: number;
   low_stock: number;
+  attention: number;
+}
+
+export type CaseKind = "cancelacion" | "cambio" | "reclamo" | "humano";
+/** attention = rojo; in_progress = el equipo ya contestó; taken = lo lleva el equipo sin caso; normal = el bot. */
+export type ConversationState = "attention" | "in_progress" | "taken" | "normal";
+
+export interface Conversation {
+  instance: string;
+  chat_id: string;
+  web: boolean;
+  name: string;
+  phone: string;
+  last_role: Role | null;
+  last_text: string;
+  last_at: string | null;
+  state: ConversationState;
+  waiting_since: string | null;
+  case: { kind: CaseKind; reason: string; order_number: number | null; created_at: string } | null;
+}
+
+export interface ConversationPage {
+  items: Conversation[];
+  total: number;
+  counts: Partial<Record<ConversationState, number>>;
+}
+
+export interface ConversationDetail {
+  conversation: Conversation;
+  messages: { role: Role; text: string; at: string | null }[];
+  customer: Customer | null;
+  orders: Order[];
+  reachable: boolean;
 }
 
 export type Unit = "g" | "kg" | "ml" | "l" | "unidad";

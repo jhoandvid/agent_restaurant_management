@@ -8,7 +8,8 @@ import re
 import unicodedata
 
 from ..config import Settings
-from ..shop import DeskError, Order, OrderDesk, Product, extract_customer
+from ..shop import DeskError, InKitchen, Order, OrderDesk, Product, extract_customer
+from ..shop.desk import money
 from .base import WEB, Reply, Turn
 
 _NUMBERS = {w: n for n, w in enumerate("cero un dos tres cuatro cinco seis siete ocho nueve diez".split())} | {"una": 1, "uno": 1}
@@ -24,10 +25,6 @@ STATUS = {
 }
 
 
-def money(value: int) -> str:
-    return "$" + f"{value:,}".replace(",", ".")
-
-
 def _words(text: str) -> list[str]:
     plain = unicodedata.normalize("NFD", text.lower())
     return re.findall(r"[a-z0-9]+", "".join(c for c in plain if not unicodedata.combining(c)))
@@ -35,6 +32,39 @@ def _words(text: str) -> list[str]:
 
 def wants_menu(text: str) -> bool:
     return bool(_MENU & set(_words(text)))
+
+
+_CLAIM = {"reclamo", "reclamos", "reclamar", "queja", "quejas", "quejarme", "reembolso", "devolucion", "pesimo", "pesima"}
+_CLAIM_TEXT = re.compile(
+    r"\b(mal estado|(llego|vino|esta|estaba) (muy |todo |toda )?(frio|fria|danad[oa]|crud[oa]|quemad[oa]|incomplet[oa])"
+    r"|(llego|vino) mal|pedido (equivocado|incompleto)|no (me )?(ha |a )?(llego|llegado)|nunca llego"
+    r"|(falto|faltaron) (un|una|el|la|los|las|\d+))\b"
+)
+_PERSON = {"humano", "asesor", "asesora", "encargado", "encargada", "administrador", "administradora"}
+_TALK = {"hablar", "comunicarme", "comunicame", "comunicar", "contactar", "atienda", "pasame"}
+_CANCEL = {"cancelar", "cancela", "cancelen", "cancelo"}
+_CHANGE = {"cambiar", "cambio", "cambiarlo", "editar", "modificar"}
+
+
+def case_reply(text: str, *, orders: bool = False) -> Reply | None:
+    """Traspaso si el mensaje es un reclamo o pide una persona. `orders`: también si quiere cancelar o cambiar."""
+    listed = _words(text)
+    words = set(listed)
+    number = re.search(r"#\s*(\d{1,15})|pedido\s+(\d{1,15})", text.lower())
+    if words & _CLAIM or _CLAIM_TEXT.search(" ".join(listed)):
+        kind, answer = "reclamo", "Lamento lo que pasó. Ya le avisé a un encargado y te responde por aquí."
+    elif words & _PERSON or (words & _TALK and words & {"persona", "alguien"}):
+        kind, answer = "humano", None
+    elif orders and words & _CANCEL:
+        kind, answer = "cancelacion", "Ya le avisé a un encargado que quieres cancelar. Te responde por aquí."
+    elif orders and words & _CHANGE and words & {"pedido", "orden"}:
+        kind, answer = "cambio", "Ya le avisé a un encargado que quieres un cambio. Te responde por aquí."
+    else:
+        return None
+    return Reply(
+        text=answer, handoff=True, handoff_reason=text.strip()[:300], case_kind=kind,  # type: ignore[arg-type]
+        order_number=int(number[1] or number[2]) if number else None,
+    )
 
 
 def _same(a: str, b: str) -> bool:
@@ -85,16 +115,43 @@ class GuidedAgent:
         desk = turn.desk
         if desk is None:
             return Reply(text=self.settings.agent_generic_message)
-        if turn.instance != WEB and {"humano", "asesor", "persona"} & set(_words(turn.text)):
-            return Reply(handoff=True, handoff_reason="El cliente pidió un humano")
+        if escalated := case_reply(turn.text):
+            return escalated
         step, desk.memory.step = desk.memory.step, ""
         try:
-            text = await self._answer(desk, turn.text.strip(), step)
+            text = await self._change_order(turn, desk, step) or await self._answer(desk, turn.text.strip(), step)
+        except InKitchen as exc:
+            await desk.commit()
+            return Reply(
+                text=f"Tu pedido #{exc.order.number} ya entró a cocina, así que lo tiene que revisar un encargado. "
+                "Ya le avisé y te responde por aquí.",
+                handoff=True, handoff_reason=turn.text.strip()[:300], case_kind=exc.kind, order_number=exc.order.number,
+            )
         except DeskError as exc:
             desk.memory.step = step
             text = str(exc)
         await desk.commit()
-        return Reply(text=text)
+        return text if isinstance(text, Reply) else Reply(text=text)
+
+    async def _change_order(self, turn: Turn, desk: OrderDesk, step: str) -> Reply | str | None:
+        """"Quiero cambiar mi pedido": en la web lo edita el cliente; por WhatsApp no hay cómo, lo hace el equipo."""
+        words = set(_words(turn.text))
+        number = re.search(r"\d{1,15}", turn.text)
+        if not (words & _CHANGE and words & {"pedido", "orden"}) or step == "confirm" or (desk.memory.cart and not number):
+            return None
+        active = [o for o in await desk.orders(20) if o.status not in ("entregado", "cancelado")]
+        order = next((o for o in active if number and o.number == int(number[0])), None if number else next(iter(active), None))
+        if order is None:
+            return None
+        if order.status != "nuevo":
+            raise InKitchen(order, "cambio")
+        if turn.instance != WEB:
+            return Reply(
+                text=f"Ya le avisé a un encargado que quieres cambiar tu pedido #{order.number}. Te responde por aquí.",
+                handoff=True, handoff_reason=turn.text.strip()[:300], case_kind="cambio", order_number=order.number,
+            )
+        desk.shown = order
+        return f"La cocina todavía no empieza tu pedido #{order.number}: ábrelo aquí y toca “Editar pedido”."
 
     async def _answer(self, desk: OrderDesk, text: str, step: str) -> str:
         words = set(_words(text))
@@ -178,25 +235,21 @@ class GuidedAgent:
         desk.memory.step = ""
         if unsure:
             desk.products = unsure
-        summary = await self._cart_text(desk)
+        summary = (await desk.cart()).text()
         if desk.memory.cart:
             desk.options = ["Finalizar pedido", "Ver carta"]
         return f"{summary}\n\n¿Cuál de estos quieres?" if unsure else summary
 
-    async def _cart_text(self, desk: OrderDesk) -> str:
-        cart = await desk.cart()
-        if not cart.lines:
-            return "Tu pedido está vacío."
-        lines = "\n".join(f"{i.quantity} × {i.name}: {money(i.price * i.quantity)}" for i in cart.lines)
-        note = "\nQuité lo que se acaba de agotar." if cart.removed else ""
-        return f"Tu pedido:\n{lines}\nTotal: {money(cart.total)}{note}"
-
     async def _repeat(self, desk: OrderDesk, last: Order) -> str:
         available = {p.id for p in await desk.menu()}
-        desk.memory.cart = {i.product_id: i.quantity for i in last.items if i.product_id in available}
-        if len(desk.memory.cart) < len(last.items):
+        cart: dict[int, int] = {}
+        for i in last.items:  # tras una edición, un producto puede tener dos líneas con distinto precio
+            if i.product_id in available:
+                cart[i.product_id] = cart.get(i.product_id, 0) + i.quantity
+        desk.memory.cart = cart
+        if len(cart) < len({i.product_id for i in last.items}):
             desk.options = ["Finalizar pedido", "Ver carta"] if desk.memory.cart else ["Ver carta"]
-            return f"Algo de tu último pedido ya no está disponible.\n\n{await self._cart_text(desk)}"
+            return f"Algo de tu último pedido ya no está disponible.\n\n{(await desk.cart()).text()}"
         return await self._next(desk)
 
     async def _address(self, desk: OrderDesk, address: str) -> str:
@@ -225,16 +278,16 @@ class GuidedAgent:
         if not m.phone:
             m.step = "phone"
             return "¿A qué número de WhatsApp te podemos escribir?"
-        m.step, m.quoted = "confirm", cart.total
+        m.step, cart = "confirm", await desk.quote()
         desk.options = ["Confirmar pedido", "Cambiar algo"]
         where = f"Domicilio: {m.address}" if m.delivery == "domicilio" else "Recoges en el local"
-        return f"{await self._cart_text(desk)}\n{where}\nA nombre de {m.name}, {m.phone}\n\n¿Lo confirmo?"
+        return f"{cart.text()}\n{where}\nA nombre de {m.name}, {m.phone}\n\n¿Lo confirmo?"
 
     async def _place(self, desk: OrderDesk) -> str:
         m = desk.memory
-        if (await desk.cart()).total != m.quoted:
+        if not await desk.quote_is_current():
             return f"Tu pedido cambió, revísalo de nuevo.\n\n{await self._next(desk)}"
-        order = await desk.place(m.delivery or "recoger", expected_total=m.quoted)
+        order = await desk.place(m.delivery or "recoger")
         desk.options = ["Mis pedidos"]
         return f"¡Listo! Recibimos tu pedido #{order.number} por {money(order.total)}. Puedes preguntarme por él cuando quieras."
 
@@ -257,4 +310,6 @@ class GuidedAgent:
         if desk.memory.cart:
             desk.options = ["Vaciar", "Finalizar pedido"]
             return "Aún no has confirmado este pedido. ¿Lo vacío?"
-        return "No tienes pedidos que se puedan cancelar. Si ya está en preparación, comunícate con el restaurante."
+        if cooking := next((o for o in await desk.orders() if o.status not in ("nuevo", "entregado", "cancelado")), None):
+            raise InKitchen(cooking, "cancelacion")
+        return "No tienes pedidos que se puedan cancelar."

@@ -25,7 +25,7 @@ export function OrderDrawer({ order, busy, error, onStatus, onClose }: Props) {
       <a className="button wide" href={whatsapp(order.phone)} target="_blank" rel="noreferrer"><MessageCircle size={18} /> Escribir por WhatsApp</a>
       <ul className="lines">
         {order.items.map((item) => (
-          <li key={item.product_id}><span>{item.quantity} × {item.name}</span><span>{money(item.price * item.quantity)}</span></li>
+          <li key={`${item.product_id}-${item.price}`}><span>{item.quantity} × {item.name}</span><span>{money(item.price * item.quantity)}</span></li>
         ))}
       </ul>
       <p className="total"><span>Total</span><strong>{money(order.total)}</strong></p>

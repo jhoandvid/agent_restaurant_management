@@ -70,6 +70,7 @@ cliente de Evolution a tu agente si lo necesitas).
 |---|---|
 | `text` | Se envía al cliente (con indicador de "escribiendo…") y se guarda en el historial. |
 | `handoff=True` | El bot deja de responder en ese chat; si hay Chatwoot, la conversación se etiqueta `humano`, se abre y recibe una nota privada con `handoff_reason`. Si no hay `text`, se envía `HANDOFF_MESSAGE`. |
+| `case_kind`, `order_number` | Con `handoff=True`: tipo de caso en `/panel/conversaciones` (`cancelacion`, `cambio`, `reclamo` o `humano`) y su pedido. |
 | `customer=CustomerData(name=…, address=…)` | Se guarda en la ficha del cliente. Los campos vacíos no borran nada. |
 | `None` | No se responde (el mensaje igual queda en el historial). |
 
@@ -84,9 +85,12 @@ cliente no quede sin respuesta. El agente Claude también lo envía si el modelo
 - **Memoria**: recibe los últimos `AGENT_HISTORY_LIMIT` mensajes del chat.
 - **Herramienta `transfer_to_human`**: Claude decide cuándo pasar a un asesor (pedido del cliente, enojo,
   pagos/reclamos…) y escribe el mensaje de aviso.
-- **Herramientas de pedidos** (`agents/order_tools.py`): `get_menu`, `send_menu`, `update_cart`, `save_customer`, `place_order`,
+- **Herramientas de pedidos** (`agents/order_tools.py`): `get_menu`, `send_menu`, `update_cart`, `calculate_total`, `show_total`, `save_customer`, `place_order`,
   `get_orders` y `cancel_order`. Claude recibe la ficha, el carrito y los últimos pedidos: si ya hay dirección, pregunta si
   se lo envía ahí. Los precios, el total confirmado y qué se puede cancelar los valida el código, no el modelo.
+- **Totales**: el modelo no hace cuentas. `calculate_total` responde cuánto valdría algo y `show_total` hace que el código
+  escriba el desglose al final del mensaje. `place_order` no recibe ningún total: solo crea el pedido si el carrito y los
+  precios son iguales a los del último desglose que se le mostró al cliente.
 - **Respaldo ante rechazos**: si el modelo rechaza una solicitud, la API reintenta con el modelo de respaldo
   recomendado (`fallbacks: "default"`); si aun así la rechaza, se pasa a un humano.
 - **Caché de prompt** para abaratar los mensajes repetidos del historial.
@@ -139,8 +143,9 @@ docker compose exec postgres psql -U evolution -d agent \
 
 **El bot vuelve a responder cuando:**
 1. Se **resuelve** la conversación en Chatwoot (la app registra sola el webhook necesario al arrancar).
-2. Pasan `HANDOFF_TTL_HOURS` (24 h) desde el traspaso.
-3. Lo liberas a mano por la API.
+2. Se marca **resuelto** en `/panel/conversaciones`.
+3. Pasan `HANDOFF_TTL_HOURS` (24 h), solo si no hay un caso abierto: los casos no vencen.
+4. Lo liberas a mano por la API.
 
 Mientras un humano atiende, los mensajes del cliente se siguen guardando en el historial.
 

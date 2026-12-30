@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Boxes, ClipboardList, ExternalLink, LogOut, Users, UtensilsCrossed } from "lucide-react";
+import { Boxes, ClipboardList, ExternalLink, LogOut, MessagesSquare, Users, UtensilsCrossed } from "lucide-react";
 import { type FormEvent } from "react";
 import { NavLink, Outlet } from "react-router";
 import { ApiError, admin, api, setKey, useKey, useStoreName } from "../api";
@@ -20,6 +20,12 @@ export const useSummary = () =>
     queryFn: () => admin<Summary>(`/summary?since=${startOfToday()}`),
     refetchInterval: REFRESH_MS,
   });
+
+/** Título de la pestaña: si alguien espera atención, se ve aunque el panel esté en segundo plano. */
+export function PageTitle({ children }: { children: string }) {
+  const waiting = useSummary().data?.attention;
+  return <title>{waiting ? `🔴 ${waiting} · ${children}` : children}</title>;
+}
 
 function Login() {
   const name = useStoreName();
@@ -68,6 +74,10 @@ function Shell() {
           <NavLink to="/panel" end>
             <ClipboardList size={20} /> Pedidos
             {!!summary?.active && <span className="count" title="Pedidos por atender">{summary.active}</span>}
+          </NavLink>
+          <NavLink to="/panel/conversaciones">
+            <MessagesSquare size={20} /> Conversaciones
+            {!!summary?.attention && <span className="count alert" title="Requieren atención">{summary.attention}</span>}
           </NavLink>
           <NavLink to="/panel/clientes"><Users size={20} /> Clientes</NavLink>
           <NavLink to="/panel/productos"><UtensilsCrossed size={20} /> Productos</NavLink>

@@ -4,6 +4,8 @@ import { Link, useParams } from "react-router";
 import { ApiError, api, useStoreName } from "../api";
 import { ErrorText } from "../components/ui";
 import { money, steps, when } from "../format";
+import { useMyOrders } from "./MyOrdersPage";
+import { OrderActions } from "./OrderActions";
 import type { OrderStatus, OrderTracking } from "../types";
 
 /** Estados como los lee el cliente. */
@@ -25,6 +27,7 @@ export function TrackingPage() {
     queryFn: () => api<OrderTracking>(`/orders/${encodeURIComponent(id)}`),
     refetchInterval: (query) => (finished(query.state.data?.status) ? false : 15_000),
   });
+  const mine = useMyOrders().data?.some((o) => o.id === id); // con solo el enlace se ve, no se cambia
   const missing = error instanceof ApiError && error.status === 404;
   const path = order ? steps(order) : [];
   const current = order ? path.indexOf(order.status) : -1;
@@ -56,10 +59,11 @@ export function TrackingPage() {
             </div>
             <ul className="lines">
               {order.items.map((item) => (
-                <li key={item.product_id}><span>{item.quantity} × {item.name}</span><span>{money(item.price * item.quantity)}</span></li>
+                <li key={`${item.product_id}-${item.price}`}><span>{item.quantity} × {item.name}</span><span>{money(item.price * item.quantity)}</span></li>
               ))}
             </ul>
             <p className="total"><span>Total</span><strong>{money(order.total)}</strong></p>
+            {mine && <OrderActions order={order} />}
           </>
         )}
       </main>

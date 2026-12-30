@@ -13,6 +13,8 @@ from redis.asyncio import Redis
 
 from . import handlers, pipeline, webchat
 from .agents import load_agent
+from .conversation.cases import release
+from .conversation.routes import create_inbox_router
 from .conversation import Handoff, MemoryStore, MessageBuffer, PostgresStore, Store
 from .integrations.chatwoot import ChatwootClient, chat_ids_from_chatwoot
 from .config import get_settings
@@ -152,7 +154,9 @@ async def ensure_instance(evolution: EvolutionClient, retries: int = 30, delay: 
 
 app = FastAPI(title="Agent with WhatsApp", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(create_router(settings.restaurant_name, require_api_key))
+app.include_router(create_inbox_router(require_api_key))
 app.include_router(webchat.router)
+app.include_router(webchat.orders_router)
 app.mount("/static", StaticFiles(directory=WEB_DIR / "static", check_dir=False), name="static")
 
 
@@ -205,7 +209,8 @@ async def chatwoot_webhook(request: Request, token: str = Query(default="")) -> 
     released = 0
     if payload.get("event") == "conversation_status_changed" and payload.get("status") == "resolved":
         for chat_id in chat_ids_from_chatwoot(payload):
-            released += await _ctx(request).handoff.release_chat(chat_id)
+            resolved = await _ctx(request).store.resolve_case(chat_id)
+            released += await _ctx(request).handoff.release_chat(chat_id) or int(resolved)
         if released:
             log.info("Chatwoot resolvió la conversación %s: bot reactivado", payload.get("id"))
     return {"released": released}
@@ -227,7 +232,9 @@ async def start_handoff(instance: str, chat_id: str, request: Request) -> dict[s
 @app.delete("/handoff/{instance}/{chat_id}", dependencies=[Depends(require_api_key)])
 async def end_handoff(instance: str, chat_id: str, request: Request) -> dict[str, bool]:
     """Devuelve el chat al bot."""
-    return {"released": await _ctx(request).handoff.release(instance, chat_id)}
+    return {"released": await release(_ctx(request), instance, chat_id)}
+
+
 class SendText(BaseModel):
     number: str
     text: str

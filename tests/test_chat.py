@@ -12,6 +12,7 @@ from agent_with_whatsapp.agents import Turn
 from agent_with_whatsapp.agents.base import WEB
 from agent_with_whatsapp.agents.claude import ClaudeAgent
 from agent_with_whatsapp.agents.guided import GuidedAgent, find_products
+from agent_with_whatsapp.agents.order_tools import run_tool
 from agent_with_whatsapp.app import app
 from agent_with_whatsapp.evolution import IncomingMessage
 from agent_with_whatsapp.shop import DeskError, MemoryShop, OrderDesk
@@ -68,10 +69,11 @@ def test_web_order_from_start_to_finish(web, ctx):
     # Estado, cancelar y repetir
     assert "#2: recibido" in b.say("mis pedidos")["text"]
     b.client.patch(f"/api/admin/orders/{done['order']['id']}", json={"status": "preparando"}, headers=ADMIN)
-    assert "ya no se puede cancelar" in b.say("cancelar pedido #1")["text"]
     assert "Cancelé tu pedido #2" in b.say("cancelar pedido #2")["text"]
     b.say("repetir último pedido")
     assert b.cart == {"2": 1}
+    late = b.say("cancelar pedido #1")
+    assert "ya entró a cocina" in late["text"] and late["attended"]
 
 
 def test_web_never_reveals_data_of_a_typed_phone(web, ctx):
@@ -89,7 +91,9 @@ def test_web_never_reveals_data_of_a_typed_phone(web, ctx):
 
 def test_session_cookie_history_and_forget(web):
     b = web()
-    assert b.client.get("/api/chat").json() == {"messages": [], "profile": {"name": "", "phone": "", "address": ""}}
+    assert b.client.get("/api/chat").json() == {
+        "messages": [], "profile": {"name": "", "phone": "", "address": ""}, "attended": False,
+    }
     r = b.client.post("/api/chat", json={"text": "hola"})
     cookie = r.headers["set-cookie"].lower()
     assert "httponly" in cookie and "samesite=strict" in cookie
@@ -179,7 +183,7 @@ async def test_desk_rules():
     shop = MemoryShop()
     desk = await OrderDesk.open(shop, "wa:1", PHONE)
     with pytest.raises(DeskError, match="vacío"):
-        await desk.place("recoger", expected_total=0)
+        await desk.place("recoger")
     with pytest.raises(DeskError):
         await desk.set_quantity(999, 1)
     with pytest.raises(DeskError):
@@ -188,12 +192,59 @@ async def test_desk_rules():
         await desk.save_customer(phone="3009998877")
     await desk.set_quantity(1, 1)
     with pytest.raises(DeskError, match="nombre, dirección"):
-        await desk.place("domicilio", expected_total=24000)
+        await desk.place("domicilio")
     await desk.save_customer(name="Ana")
-    with pytest.raises(DeskError, match="total cambió"):
-        await desk.place("recoger", expected_total=1)
+    with pytest.raises(DeskError, match="no ha visto el total"):
+        await desk.place("recoger")
+    await desk.quote()
+    await shop.update_product(1, {"price": 25000})
+    with pytest.raises(DeskError, match="precios cambiaron"):
+        await desk.place("recoger")
     await shop.update_product(1, {"available": False})
     assert (await desk.cart()).removed == 1
+
+
+async def test_same_total_with_other_products_needs_new_confirmation():
+    shop = MemoryShop()
+    await shop.update_product(2, {"price": 24000})
+    desk = await OrderDesk.open(shop, "wa:1", PHONE)
+    await desk.save_customer(name="Ana")
+    await desk.set_quantity(1, 1)
+    await desk.quote()
+    await desk.set_quantity(1, 0)
+    await desk.set_quantity(2, 1)
+    with pytest.raises(DeskError, match="cambiaron"):
+        await desk.place("recoger")
+
+
+async def test_price_changed_while_placing(monkeypatch):
+    shop = MemoryShop()
+    desk = await OrderDesk.open(shop, "wa:1", PHONE)
+    await desk.save_customer(name="Ana")
+    await desk.set_quantity(1, 1)
+    await desk.quote()
+    create = shop.create_order
+
+    async def late(data):
+        await shop.update_product(1, {"price": 99000})
+        return await create(data)
+
+    monkeypatch.setattr(shop, "create_order", late)
+    with pytest.raises(DeskError, match="acaba de cambiar"):
+        await desk.place("recoger")
+    assert desk.placed is None and not shop._orders
+
+
+async def test_calculate_total_tool():
+    desk = await OrderDesk.open(MemoryShop(), "web:x")
+    items = [{"product_id": 1, "quantity": 2}, {"product_id": 7, "quantity": 1}, {"product_id": 1, "quantity": 1}]
+    content, failed = await run_tool(desk, "calculate_total", {"items": items})
+    result = json.loads(content)
+    assert not failed and result["total"] == "$79.000"
+    assert [i["subtotal"] for i in result["lines"]] == ["$72.000", "$7.000"]
+    assert desk.memory.cart == {}
+    for bad in ({"product_id": 999, "quantity": 1}, {"product_id": 1, "quantity": -1}, {"product_id": 1, "quantity": 51}):
+        assert (await run_tool(desk, "calculate_total", {"items": [bad]}))[1]
 
 
 async def test_find_products():
@@ -239,8 +290,10 @@ async def test_claude_takes_an_order_with_tools(settings):
     steps = [
         [use("get_menu"), use("update_cart", product_id=1, quantity=2)],
         [use("save_customer", name="Ana", address="Finca El Roble", phone="3001112233")],
-        [use("place_order", delivery="domicilio", address="", notes="sin cebolla", expected_total=1)],
-        [use("place_order", delivery="domicilio", address="", notes="sin cebolla", expected_total=48000)],
+        # En el mismo turno el cliente todavía no ha visto el total: no se puede crear
+        [use("show_total"), use("place_order", delivery="domicilio", address="", notes="")],
+        [NS(type="text", text="¿Lo confirmo?")],
+        [use("place_order", delivery="domicilio", address="", notes="sin cebolla")],
         [use("show_to_customer", product_ids=[7], options=["Mis pedidos"])],
         [NS(type="text", text="¡Listo! Pedido #1")],
     ]
@@ -255,13 +308,18 @@ async def test_claude_takes_an_order_with_tools(settings):
     agent.client = NS(beta=NS(messages=NS(create=create)))
     msg = IncomingMessage.from_web(WEB, "web:x", "lo de siempre")
     reply = await agent.reply(Turn(WEB, "web:x", "", None, [msg], desk=desk))
+    assert reply.text == "¿Lo confirmo?\n\nTu pedido:\n2 × Hamburguesa clásica: $48.000\nTotal: $48.000"
+    assert desk.placed is None and calls[3]["messages"][-1]["content"][1]["is_error"]
+    desk = await OrderDesk.open(shop, "web:x")  # el siguiente mensaje: lo mostrado quedó guardado
+    msg = IncomingMessage.from_web(WEB, "web:x", "sí")
+    reply = await agent.reply(Turn(WEB, "web:x", "", None, [msg], desk=desk))
     assert reply.text == "¡Listo! Pedido #1"
     assert (desk.placed.address, desk.placed.notes, desk.placed.total) == ("Finca El Roble", "sin cebolla", 48000)
     assert [p.id for p in desk.products] == [7] and desk.options == ["Mis pedidos"]
     results = [m["content"][0] for m in calls[-1]["messages"][2::2]]
-    assert [r["is_error"] for r in results] == [False, False, True, False, False]
+    assert [r["is_error"] for r in results] == [False, False]
     names = {t["name"] for t in calls[0]["tools"]}
-    assert "transfer_to_human" not in names and all(t["strict"] for t in calls[0]["tools"])
+    assert {"transfer_to_human", "edit_order"} <= names and all(t["strict"] for t in calls[0]["tools"])
 
 
 async def test_personal_agent_only_serves_its_owner(web, ctx, monkeypatch):

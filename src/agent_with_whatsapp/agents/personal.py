@@ -12,7 +12,7 @@ from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, create_sdk_mcp_s
 
 from ..config import Settings
 from .base import WEB, Reply, Turn
-from .claude import MAX_STEPS, TRANSFER_TOOL, system_prompt
+from .claude import MAX_STEPS, TRANSFER_TOOL, system_prompt, transfer_reply
 from .order_tools import ORDER_TOOLS, SHOW_TOOL, customer_card, run_tool
 
 log = logging.getLogger(__name__)
@@ -39,7 +39,7 @@ class PersonalAgent:
             log.error("El agente personal solo responde a tu número: pon uno solo, el tuyo, en AGENT_ALLOWED_NUMBERS")
             return None
         transfer: dict[str, Any] = {}
-        definitions = [*(ORDER_TOOLS if turn.desk else []), SHOW_TOOL if turn.instance == WEB else TRANSFER_TOOL]
+        definitions = [*(ORDER_TOOLS if turn.desk else []), TRANSFER_TOOL, *([SHOW_TOOL] if turn.instance == WEB else [])]
         options = ClaudeAgentOptions(
             system_prompt=self.system_prompt,
             model=self.settings.agent_model,
@@ -67,11 +67,11 @@ class PersonalAgent:
             if isinstance(message, ResultMessage):
                 result = message
         if transfer:
-            return Reply(text=transfer.get("message_to_customer"), handoff=True, handoff_reason=transfer.get("reason"))
+            return transfer_reply(transfer)
         if result is None or result.is_error or not result.result:
             detail = (result.subtype, result.api_error_status, result.errors or result.result) if result else "sin respuesta"
             raise RuntimeError(f"Claude Code no respondió: {detail}")
-        return Reply(text=result.result.strip())
+        return Reply(text=await turn.desk.with_total(result.result.strip()) if turn.desk else result.result.strip())
 
     @staticmethod
     def _tool(definition: dict[str, Any], turn: Turn, transfer: dict[str, Any]) -> Any:

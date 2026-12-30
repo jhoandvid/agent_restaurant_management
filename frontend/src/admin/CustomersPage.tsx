@@ -5,6 +5,7 @@ import { admin } from "../api";
 import { ErrorText, Pager } from "../components/ui";
 import { customerName, money, when } from "../format";
 import type { Customer, CustomerPage } from "../types";
+import { PageTitle } from "./AdminLayout";
 import { CustomerDrawer } from "./CustomerDrawer";
 
 const PAGE_SIZE = 25;
@@ -37,7 +38,7 @@ export function CustomersPage() {
 
   return (
     <>
-      <title>Clientes</title>
+      <PageTitle>Clientes</PageTitle>
       <h1>Clientes</h1>
       <p className="muted">Se crean solos con cada mensaje de WhatsApp o pedido de la web.</p>
       <div className="toolbar">

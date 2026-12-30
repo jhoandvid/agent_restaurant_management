@@ -71,12 +71,20 @@ class OrderIn(_Input):
     address: str = Field(default="", max_length=200)
     notes: str = Field(default="", max_length=300)
     items: list[OrderLineIn] = Field(min_length=1, max_length=50)
+    # El total que vio el cliente. Nunca es lo que se cobra: solo se compara con el que calcula el servidor
+    expected_total: int = Field(ge=0, le=2**63 - 1)
 
     @model_validator(mode="after")
     def _address_for_delivery(self) -> "OrderIn":
         if self.delivery == "domicilio" and not self.address:
             raise ValueError("La dirección es obligatoria para domicilio")
         return self
+
+
+class OrderItemsIn(_Input):
+    """Cómo debe quedar el pedido: lo que no venga se quita."""
+
+    items: list[OrderLineIn] = Field(min_length=1, max_length=50)
 
 
 class OrderLine(BaseModel):
@@ -86,6 +94,11 @@ class OrderLine(BaseModel):
     name: str
     price: int
     quantity: int
+
+
+def order_total(lines: list[OrderLine]) -> int:
+    """El único lugar donde se suma un pedido: lo usan los agentes, el chat y la creación del pedido."""
+    return sum(line.price * line.quantity for line in lines)
 
 
 class OrderTracking(BaseModel):
@@ -130,6 +143,7 @@ class Summary(BaseModel):
     orders: int  # desde la fecha pedida, sin cancelados
     sales: int
     low_stock: int  # insumos en el mínimo o por debajo
+    attention: int = 0  # conversaciones que esperan a una persona
 
 
 class CustomerData(BaseModel):

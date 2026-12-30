@@ -22,7 +22,8 @@ def client():
 def order(**changes):
     return {
         "customer_name": "Ana", "phone": "+57 300 111 2233", "delivery": "domicilio", "address": "Calle 1 # 2-3",
-        "items": [{"product_id": 1, "quantity": 2}, {"product_id": 7, "quantity": 1}], **changes,
+        "items": [{"product_id": 1, "quantity": 2}, {"product_id": 7, "quantity": 1}],
+        "expected_total": 55000, **changes,
     }
 
 
@@ -69,7 +70,7 @@ def test_admin_filters_searches_and_paginates_orders(client):
     counts = client.get("/api/admin/orders?status=nuevo", headers=ADMIN).json()["counts"]
     assert counts == {"nuevo": 2, "cancelado": 1}
     summary = client.get("/api/admin/summary?since=2020-01-01T00:00:00Z", headers=ADMIN).json()
-    assert summary == {"active": 2, "orders": 2, "sales": 2 * 55000, "low_stock": len(DEMO_INGREDIENTS)}
+    assert summary == {"active": 2, "orders": 2, "sales": 2 * 55000, "low_stock": len(DEMO_INGREDIENTS), "attention": 0}
 
 
 def test_order_uses_menu_prices_and_hides_personal_data(client):
@@ -85,9 +86,19 @@ def test_order_uses_menu_prices_and_hides_personal_data(client):
 @pytest.mark.parametrize("changes", [
     {"items": []}, {"items": [{"product_id": 1, "quantity": 0}]}, {"items": [{"product_id": 1, "quantity": -3}]},
     {"address": "  "}, {"phone": "abc"}, {"customer_name": " "}, {"total": 1},
+    {"items": [{"product_id": 1, "quantity": 1, "price": 1}]}, {"expected_total": None}, {"expected_total": -1},
 ])
 def test_invalid_orders_are_rejected(client, changes):
     assert client.post("/api/orders", json=order(**changes)).status_code == 422
+
+
+def test_tampered_or_outdated_total_is_rejected(client):
+    r = client.post("/api/orders", json=order(expected_total=1))
+    assert r.status_code == 409 and r.json()["detail"]["total"] == 55000
+    client.patch("/api/admin/products/7", json={"price": 8000}, headers=ADMIN)
+    assert client.post("/api/orders", json=order()).status_code == 409
+    assert client.get("/api/admin/orders", headers=ADMIN).json()["total"] == 0
+    assert client.post("/api/orders", json=order(expected_total=56000)).json()["total"] == 56000
 
 
 def test_unavailable_product_cannot_be_ordered(client):
@@ -143,6 +154,9 @@ def test_image_url_must_be_http(client):
     ("PUT", "/api/admin/products/1/image"), ("GET", "/api/admin/ingredients"), ("POST", "/api/admin/ingredients"),
     ("PATCH", "/api/admin/ingredients/1"), ("DELETE", "/api/admin/ingredients/1"),
     ("GET", "/api/admin/ingredients/1/movements"), ("POST", "/api/admin/ingredients/1/movements"),
+    ("GET", "/api/admin/conversations"), ("GET", "/api/admin/conversations/main/x"),
+    ("POST", "/api/admin/conversations/main/x/messages"), ("POST", "/api/admin/conversations/main/x/take"),
+    ("POST", "/api/admin/conversations/main/x/resolve"),
     ("GET", "/api/admin/products/1/recipe"), ("PUT", "/api/admin/products/1/recipe"),
 ])
 def test_admin_requires_api_key(client, method, path):

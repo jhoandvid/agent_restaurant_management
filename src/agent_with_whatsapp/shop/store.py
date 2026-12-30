@@ -12,8 +12,8 @@ import asyncpg
 
 from .inventory import Inventory, MemoryInventory, PostgresInventory
 from .models import (
-    Customer, CustomerData, CustomerFilter, CustomerPage, Order, OrderFilter, OrderIn, OrderLine, OrderPage, OrderStatus,
-    Product, ProductIn, Summary,
+    Customer, CustomerData, CustomerFilter, CustomerPage, Order, OrderFilter, OrderIn, OrderLine, OrderLineIn, OrderPage, OrderStatus,
+    Product, ProductIn, Summary, order_total,
 )
 from .seed import DEMO_PRODUCTS
 
@@ -80,6 +80,14 @@ class ProductsUnavailable(Exception):
         self.product_ids = product_ids
 
 
+class TotalChanged(Exception):
+    """El total que vio el cliente no es el de la carta: cambió un precio o alguien alteró la solicitud."""
+
+    def __init__(self, total: int) -> None:
+        super().__init__(total)
+        self.total = total
+
+
 class ShopStore(Protocol):
     @property
     def inventory(self) -> Inventory: ...
@@ -96,6 +104,7 @@ class ShopStore(Protocol):
     async def set_status(
         self, order_id: str, status: OrderStatus, only_from: OrderStatus | None = None
     ) -> Order | None: ...
+    async def edit_order(self, order_id: str, items: list[OrderLineIn]) -> Order | None: ...
     async def customer_wrote(self, phone: str, whatsapp_name: str, data: CustomerData) -> None: ...
     async def update_customer(self, phone: str, changes: dict[str, str]) -> Customer | None: ...
     async def customer(self, phone: str) -> Customer | None: ...
@@ -105,18 +114,51 @@ class ShopStore(Protocol):
     async def delete_chat_state(self, key: str) -> None: ...
 
 
-def _lines(data: OrderIn, products: Iterable[Product]) -> list[OrderLine]:
-    """El precio sale siempre de la carta, nunca de lo que envía el cliente."""
+def _priced(data: OrderIn, products: Iterable[Product]) -> tuple[list[OrderLine], int]:
+    """(líneas, total). El precio sale siempre de la carta, nunca de lo que envía el cliente."""
     by_id = {p.id: p for p in products if p.available}
     quantities: dict[int, int] = {}
     for item in data.items:
         quantities[item.product_id] = quantities.get(item.product_id, 0) + item.quantity
     if missing := [pid for pid in quantities if pid not in by_id]:
         raise ProductsUnavailable(missing)
-    return [
+    lines = [
         OrderLine(product_id=pid, name=by_id[pid].name, price=by_id[pid].price, quantity=qty)
         for pid, qty in quantities.items()
     ]
+    total = order_total(lines)
+    if total != data.expected_total:
+        raise TotalChanged(total)
+    return lines, total
+
+
+def _edited(old: list[OrderLine], items: list[OrderLineIn], products: Iterable[Product]) -> list[OrderLine]:
+    """Lo que ya estaba pedido conserva su precio; lo que se agrega va al precio de hoy y debe estar disponible."""
+    by_id = {p.id: p for p in products if p.available}
+    wanted: dict[int, int] = {}
+    for item in items:
+        wanted[item.product_id] = wanted.get(item.product_id, 0) + item.quantity
+    lines: list[OrderLine] = []
+    missing: list[int] = []
+    for pid, quantity in wanted.items():
+        for line in (i for i in old if i.product_id == pid):
+            if kept := min(quantity, line.quantity):
+                lines.append(line.model_copy(update={"quantity": kept}))
+                quantity -= kept
+        if not quantity:
+            continue
+        if pid not in by_id:
+            missing.append(pid)
+            continue
+        product = by_id[pid]
+        same = next((i for i in lines if (i.product_id, i.price, i.name) == (pid, product.price, product.name)), None)
+        if same:
+            same.quantity += quantity
+        else:
+            lines.append(OrderLine(product_id=pid, name=product.name, price=product.price, quantity=quantity))
+    if missing:
+        raise ProductsUnavailable(missing)
+    return lines
 
 
 FINISHED = ("entregado", "cancelado")
@@ -205,13 +247,13 @@ class PostgresShop:
         rows = await self.pool.fetch(
             "SELECT * FROM products WHERE id = ANY($1::bigint[])", [i.product_id for i in data.items]
         )
-        lines = _lines(data, [Product(**r) for r in rows])
+        lines, total = _priced(data, [Product(**r) for r in rows])
         async with self.pool.acquire() as conn, conn.transaction():
             row = await conn.fetchrow(
                 "INSERT INTO orders (id, customer_name, phone, delivery, address, notes, items, total) "
                 "VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8) RETURNING *",
                 uuid.uuid4().hex, data.customer_name, data.phone, data.delivery, data.address, data.notes,
-                json.dumps([line.model_dump() for line in lines]), sum(line.price * line.quantity for line in lines),
+                json.dumps([line.model_dump() for line in lines]), total,
             )
             # La web no comprueba de quién es el teléfono: solo completa lo que falte, nunca reemplaza
             await conn.execute(
@@ -269,6 +311,22 @@ class PostgresShop:
             order = self._order(row)
             await self.inventory.order_changed(conn, order, row["stock_used"])
         return order
+
+    async def edit_order(self, order_id: str, items: list[OrderLineIn]) -> Order | None:
+        """None si ya no está en "nuevo". Bloquea la fila: la cocina no puede empezarlo a mitad del cambio."""
+        async with self.pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow("SELECT * FROM orders WHERE id = $1 AND status = 'nuevo' FOR UPDATE", order_id)
+            if row is None:
+                return None
+            products = await conn.fetch(
+                "SELECT * FROM products WHERE id = ANY($1::bigint[])", [i.product_id for i in items]
+            )
+            lines = _edited(self._order(row).items, items, [Product(**p) for p in products])
+            row = await conn.fetchrow(
+                "UPDATE orders SET items = $2::jsonb, total = $3 WHERE id = $1 RETURNING *", order_id,
+                json.dumps([line.model_dump() for line in lines]), order_total(lines),
+            )
+        return self._order(row)
 
     async def customer_wrote(self, phone: str, whatsapp_name: str, data: CustomerData) -> None:
         await self.pool.execute(
@@ -363,14 +421,14 @@ class MemoryShop:
         return self._images.get(product_id)
 
     async def create_order(self, data: OrderIn) -> Order:
-        lines = _lines(data, self._products.values())
+        lines, total = _priced(data, self._products.values())
         order = Order(
-            **data.model_dump(exclude={"items"}),
+            **data.model_dump(exclude={"items", "expected_total"}),
             id=uuid.uuid4().hex,
             number=len(self._orders) + 1,
             status="nuevo",
             items=lines,
-            total=sum(line.price * line.quantity for line in lines),
+            total=total,
             created_at=datetime.now(UTC),
         )
         self._orders[order.id] = order
@@ -411,6 +469,16 @@ class MemoryShop:
             return None
         self._orders[order_id] = self._orders[order_id].model_copy(update={"status": status})
         self.inventory.order_changed(self._orders[order_id])
+        return self._orders[order_id]
+
+    async def edit_order(self, order_id: str, items: list[OrderLineIn]) -> Order | None:
+        order = self._orders.get(order_id)
+        if order is None or order.status != "nuevo":
+            return None
+        lines = _edited(order.items, items, self._products.values())
+        self._orders[order_id] = order.model_copy(
+            update={"items": lines, "total": order_total(lines)}
+        )
         return self._orders[order_id]
 
     def _customer_row(self, phone: str) -> dict[str, Any]:

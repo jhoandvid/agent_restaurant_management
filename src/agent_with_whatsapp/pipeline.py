@@ -13,6 +13,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from .agents.base import Reply, Turn, render_message
+from .conversation.cases import is_attended, open_case
 from .evolution.client import EvolutionError
 from .evolution.schemas import IncomingMessage
 from .shop import CustomerData, OrderDesk, OrderFilter
@@ -39,17 +40,28 @@ def is_customer_chat(msg: IncomingMessage, s: "Settings") -> bool:
 async def on_incoming(msg: IncomingMessage, ctx: "Context") -> None:
     """Mensaje de un cliente."""
     s = ctx.settings
-    if ctx.agent is None or _ignored_chat(msg.remote_jid):
+    if _ignored_chat(msg.remote_jid):
         return
     if msg.is_group and not s.agent_reply_groups:
         return
     if s.allowed_numbers and msg.number not in s.allowed_numbers:
         return
-    if await ctx.handoff.is_active(msg.instance, msg.remote_jid):
+    await _save_contact(msg, ctx)
+    if ctx.agent is None or await is_attended(ctx, msg.instance, msg.remote_jid):
         # Lo atiende un humano: solo guardamos el historial
         await ctx.store.add(msg.instance, msg.remote_jid, "user", render_message(msg), msg.message_id)
         return
     await ctx.buffer.push(msg)
+
+
+async def _save_contact(msg: IncomingMessage, ctx: "Context") -> None:
+    """Con qué nombre aparece en la bandeja del panel."""
+    try:
+        customer = await ctx.shop.customer(msg.phone) if msg.phone else None
+        name = (customer.name if customer else "") or msg.push_name or ""
+        await ctx.store.set_contact(msg.instance, msg.remote_jid, msg.phone or "", name)
+    except Exception:  # no dejar al cliente sin respuesta por esto
+        log.exception("No se pudo guardar el contacto de %s", msg.remote_jid)
 
 
 async def on_outgoing(msg: IncomingMessage, ctx: "Context") -> None:
@@ -68,7 +80,7 @@ async def on_outgoing(msg: IncomingMessage, ctx: "Context") -> None:
 async def process_batch(key: str, msgs: list[IncomingMessage], ctx: "Context") -> None:
     instance, chat_id = ctx.buffer.split_key(key)
     try:
-        if await ctx.handoff.is_active(instance, chat_id):
+        if await is_attended(ctx, instance, chat_id):
             await _store_user(msgs, ctx)
             await ctx.buffer.done(key)
             return
@@ -149,7 +161,7 @@ async def _deliver(reply: Reply | None, turn: Turn, ctx: "Context") -> tuple[str
             await ctx.handoff.mark_bot_message(turn.instance, sent_id)
     if reply.handoff:
         reason = reply.handoff_reason or "Solicitado por el agente"
-        await ctx.handoff.activate(turn.instance, turn.chat_id, reason)
+        await open_case(ctx, turn.instance, turn.chat_id, reply.case_kind, reason, reply.order_number)
         log.info("[%s] %s: traspaso a humano (%s)", turn.instance, turn.number, reason)
         if ctx.chatwoot:
             try:

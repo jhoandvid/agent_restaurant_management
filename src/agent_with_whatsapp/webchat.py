@@ -3,19 +3,22 @@
 import asyncio
 import logging
 import time
-from typing import Annotated, Any
+from datetime import datetime
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from .agents import Agent, Turn, load_agent
+from .agents import Agent, Reply, Turn, load_agent
 from .agents.base import WEB
 from .agents.guided import GuidedAgent
 from .config import Settings
+from .conversation.cases import is_attended, open_case
 from .evolution import IncomingMessage
 from .handlers import Context
 from .shop import OrderDesk, OrderTracking, Product
 from .shop.desk import MAX_LINES, MAX_QUANTITY
+from .shop.routes import own_order
 from .shop.menu_pdf import MENU_PDF, MENU_PDF_URL
 from .shop.session import current_visitor, ensure_visitor, forget_visitor
 
@@ -47,16 +50,19 @@ class ChatOut(BaseModel):
     order: OrderTracking | None
     profile: Profile
     menu_pdf: str | None = None
+    attended: bool = False  # lo atiende una persona: el bot no responde
 
 
 class ChatMessage(BaseModel):
     role: str
     text: str
+    at: datetime | None = None
 
 
 class ChatHistory(BaseModel):
     messages: list[ChatMessage] = []
     profile: Profile = Profile()
+    attended: bool = False
 
 
 class WebChat:
@@ -68,7 +74,7 @@ class WebChat:
         self.guided = GuidedAgent(settings)
         self.daily_limit = settings.web_chat_daily_limit
 
-    async def reply(self, turn: Turn, ctx: Context, local: bool) -> str:
+    async def reply(self, turn: Turn, ctx: Context, local: bool) -> Reply:
         agent = self.agent
         if getattr(agent, "local_only", False) and not local:
             agent = None
@@ -76,13 +82,13 @@ class WebChat:
             try:
                 async with asyncio.timeout(REPLY_TIMEOUT):
                     reply = await agent.reply(turn)
-                if reply and reply.text:
-                    return reply.text
+                if reply and (reply.text or reply.handoff):
+                    return reply
             except Exception:
                 log.exception("Falló el agente del chat web: responde el guiado")
             if turn.desk and turn.desk.placed:  # falló después de crear el pedido: que el cliente lo sepa
-                return f"Recibimos tu pedido #{turn.desk.placed.number}."
-        return (await self.guided.reply(turn)).text or ""
+                return Reply(text=f"Recibimos tu pedido #{turn.desk.placed.number}.")
+        return await self.guided.reply(turn)
 
     async def _within_daily_limit(self, ctx: Context) -> bool:
         used = await _count(ctx, f"web:daily:{time.strftime('%Y%m%d')}", 86400)
@@ -108,8 +114,8 @@ async def history(request: Request) -> ChatHistory:
     desk = await OrderDesk.open(request.app.state.shop, key)
     items = await request.app.state.ctx.store.history(WEB, key, 50)
     return ChatHistory(
-        messages=[ChatMessage(role="user" if i.role == "user" else "assistant", text=i.content) for i in items],
-        profile=Profile(**desk.profile()),
+        messages=[ChatMessage(role=i.role, text=i.content, at=i.created_at) for i in items],
+        profile=Profile(**desk.profile()), attended=await is_attended(request.app.state.ctx, WEB, key),
     )
 
 
@@ -141,23 +147,35 @@ def _is_local(request: Request) -> bool:
 async def _answer(chat: WebChat, ctx: Context, shop: Any, key: str, body: ChatIn, local: bool) -> ChatOut:
     desk = await OrderDesk.open(shop, key)
     desk.memory.cart = dict(body.cart)
+    if await is_attended(ctx, WEB, key):
+        await desk.commit()
+        await ctx.store.add(WEB, key, "user", body.text)
+        return ChatOut(
+            text="", products=[], options=[], cart=desk.memory.cart, order=None, profile=Profile(**desk.profile()),
+            attended=True,
+        )
     msg = IncomingMessage.from_web(WEB, key, body.text)
     past = await ctx.store.history(WEB, key, ctx.settings.agent_history_limit)
     turn = Turn(
         instance=WEB, chat_id=key, number="", contact_name=None, messages=[msg], history=past, desk=desk,
         orders=await desk.orders(3),
     )
-    text = await chat.reply(turn, ctx, local)
+    reply = await chat.reply(turn, ctx, local)
+    text = reply.text or (ctx.settings.handoff_message if reply.handoff else "")
     await desk.commit()
     try:
+        await ctx.store.set_contact(WEB, key, desk.memory.phone, desk.memory.name)
         await ctx.store.add(WEB, key, "user", body.text)
         await ctx.store.add(WEB, key, "assistant", text)
     except Exception:  # el pedido ya pudo quedar hecho: no perder la respuesta
         log.exception("No se pudo guardar el historial del chat web")
+    if reply.handoff:
+        await open_case(ctx, WEB, key, reply.case_kind, reply.handoff_reason or body.text, reply.order_number)
+    linked = desk.placed or desk.shown
     return ChatOut(
         text=text, products=desk.products, options=desk.options, cart=desk.memory.cart,
-        order=OrderTracking(**desk.placed.model_dump()) if desk.placed else None, profile=Profile(**desk.profile()),
-        menu_pdf=MENU_PDF_URL if desk.send_menu and MENU_PDF.is_file() else None,
+        order=OrderTracking(**linked.model_dump()) if linked else None, profile=Profile(**desk.profile()),
+        attended=reply.handoff, menu_pdf=MENU_PDF_URL if desk.send_menu and MENU_PDF.is_file() else None,
     )
 
 
@@ -168,3 +186,28 @@ async def forget(request: Request, response: Response) -> None:
         await request.app.state.shop.delete_chat_state(key)
         await request.app.state.ctx.store.clear(WEB, key)
     forget_visitor(response)
+
+
+# ---------------- Ayuda con un pedido, desde su página de seguimiento ----------------
+orders_router = APIRouter()
+_HELP = {"cancelacion": "Quiero cancelarlo.", "cambio": "Quiero cambiarlo.", "reclamo": "Tengo un problema con este pedido."}
+
+
+class HelpIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    kind: Literal["cancelacion", "cambio", "reclamo"]
+    text: str = Field(default="", max_length=500)
+
+
+@orders_router.post("/api/orders/{order_id}/help", status_code=204)
+async def order_help(order_id: str, body: HelpIn, request: Request) -> None:
+    """Deja un caso para el equipo; la conversación sigue en el chat de la página."""
+    desk, order = await own_order(request, order_id)
+    ctx: Context = request.app.state.ctx
+    if await _count(ctx, f"web:rate:{desk.key}:{int(time.time()) // RATE_WINDOW}", RATE_WINDOW) > RATE_LIMIT:
+        raise HTTPException(status_code=429, detail="Vas muy rápido. Espera unos minutos y sigue.")
+    text = f"Pedido #{order.number}: {_HELP[body.kind]} {body.text}".strip()
+    await ctx.store.set_contact(WEB, desk.key, desk.memory.phone, desk.memory.name)
+    await open_case(ctx, WEB, desk.key, body.kind, body.text or _HELP[body.kind], order.number)
+    await ctx.store.add(WEB, desk.key, "user", text)

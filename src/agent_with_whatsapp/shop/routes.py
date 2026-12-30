@@ -13,14 +13,14 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Res
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import AwareDatetime
 
-from .desk import OrderDesk
+from .desk import DeskError, InKitchen, OrderDesk
 from .inventory_routes import add_inventory_routes
 from .models import (
-    Customer, CustomerFilter, CustomerPage, CustomerPatch, Order, OrderFilter, OrderIn, OrderPage, OrderTracking,
+    Customer, CustomerFilter, CustomerPage, CustomerPatch, Order, OrderFilter, OrderIn, OrderItemsIn, OrderPage, OrderTracking,
     Product, ProductIn, ProductPatch, StatusIn, Summary,
 )
 from .session import current_visitor, ensure_visitor
-from .store import ProductsUnavailable, ShopStore
+from .store import ProductsUnavailable, ShopStore, TotalChanged
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +59,21 @@ def _found[T](value: T | None) -> T:
     if value is None:
         raise HTTPException(status_code=404, detail="No existe")
     return value
+
+
+async def own_order(request: Request, order_id: str) -> tuple[OrderDesk, Order]:
+    """El pedido, solo si se hizo en este navegador: tener el enlace sirve para verlo, no para cambiarlo."""
+    key = current_visitor(request)
+    if key:
+        desk = await OrderDesk.open(_shop(request), key)
+        for order in await desk.orders(20):
+            if order.id == order_id:
+                return desk, order
+    raise HTTPException(status_code=403, detail="Solo se puede cambiar desde el navegador donde se hizo el pedido.")
+
+
+def _conflict(exc: DeskError) -> HTTPException:
+    return HTTPException(status_code=409, detail={"message": str(exc), "in_kitchen": isinstance(exc, InKitchen)})
 
 
 def create_router(restaurant_name: str, require_api_key: Callable[..., None]) -> APIRouter:
@@ -105,6 +120,11 @@ def create_router(restaurant_name: str, require_api_key: Callable[..., None]) ->
                 status_code=409,
                 detail={"message": "Hay productos que ya no están disponibles", "product_ids": exc.product_ids},
             ) from exc
+        except TotalChanged as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={"message": "El total cambió. Revísalo antes de enviar el pedido.", "total": exc.total},
+            ) from exc
         try:
             # El navegador recuerda los datos para el próximo pedido y para el chat
             await (await OrderDesk.open(shop, ensure_visitor(request, response))).remember(order)
@@ -122,6 +142,22 @@ def create_router(restaurant_name: str, require_api_key: Callable[..., None]) ->
     @router.get("/api/orders/{order_id}", response_model=OrderTracking)
     async def track_order(order_id: str, shop: Shop) -> Any:
         return _found(await shop.order(order_id))
+
+    @router.patch("/api/orders/{order_id}", response_model=OrderTracking)
+    async def edit_own_order(order_id: str, body: OrderItemsIn, request: Request) -> Any:
+        desk, order = await own_order(request, order_id)
+        try:
+            return await desk.edit(order.number, body.items)
+        except DeskError as exc:
+            raise _conflict(exc) from exc
+
+    @router.post("/api/orders/{order_id}/cancel", response_model=OrderTracking)
+    async def cancel_own_order(order_id: str, request: Request) -> Any:
+        desk, order = await own_order(request, order_id)
+        try:
+            return await desk.cancel(order.number)
+        except DeskError as exc:
+            raise _conflict(exc) from exc
 
     # ---------------- API del personal ----------------
     @admin.get("/products")
@@ -159,9 +195,13 @@ def create_router(restaurant_name: str, require_api_key: Callable[..., None]) ->
         return await shop.orders(filters)
 
     @admin.get("/summary")
-    async def summary(shop: Shop, since: AwareDatetime) -> Summary:
+    async def summary(shop: Shop, since: AwareDatetime, request: Request) -> Summary:
         """Ventas y pedidos desde una fecha (el panel envía el inicio del día)."""
-        return await shop.summary(since)
+        from ..conversation.routes import attention_count  # aquí: conversation importa shop
+
+        summary = await shop.summary(since)
+        summary.attention = await attention_count(request)
+        return summary
 
     @admin.patch("/orders/{order_id}")
     async def update_order(order_id: str, body: StatusIn, shop: Shop) -> Order:

@@ -6,6 +6,7 @@ from ..evolution.schemas import IncomingMessage
 from ..shop import Customer, CustomerData, Order, OrderDesk
 
 Role = Literal["user", "assistant", "human"]
+CaseKind = Literal["cancelacion", "cambio", "reclamo", "humano"]
 
 WEB = "@web"  # Turn.instance del chat de la página
 
@@ -47,6 +48,9 @@ class Reply:
     # True = pasar la conversación a un humano (el bot queda en silencio en este chat)
     handoff: bool = False
     handoff_reason: str | None = None
+    # Con handoff: de qué trata el caso que verá el equipo en /panel/conversaciones (por defecto, "humano")
+    case_kind: CaseKind | None = None
+    order_number: int | None = None
     # Datos del cliente que el agente entendió en la conversación: se guardan en su ficha
     customer: CustomerData | None = None
 

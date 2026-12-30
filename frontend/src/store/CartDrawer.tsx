@@ -21,7 +21,7 @@ export function CartDrawer({ profile, lines, total, change, remove, clear, onClo
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [delivery, setDelivery] = useState<Delivery>("domicilio");
-  const [soldOut, setSoldOut] = useState("");
+  const [notice, setNotice] = useState("");
 
   const send = useMutation({
     mutationFn: (json: object) => api<OrderTracking>("/orders", { method: "POST", json }),
@@ -33,26 +33,33 @@ export function CartDrawer({ profile, lines, total, change, remove, clear, onClo
     },
     onError: (error) => {
       if (!(error instanceof ApiError) || error.status !== 409) return;
-      const { product_ids: ids } = error.detail as { product_ids: number[] };
+      // La carta cambió: se espera a la nueva antes de dejar enviar otra vez
+      const refreshed = queryClient.invalidateQueries({ queryKey: ["products"] });
+      const { product_ids: ids } = error.detail as { product_ids?: number[] };
+      if (!ids) {
+        setNotice(error.message);
+        return refreshed;
+      }
       const names = lines.filter((l) => ids.includes(l.product.id)).map((l) => l.product.name);
-      setSoldOut(`Ya no está disponible: ${names.join(", ")}. Lo quitamos de tu pedido; revísalo antes de enviarlo.`);
+      setNotice(`Ya no está disponible: ${names.join(", ")}. Lo quitamos de tu pedido; revísalo antes de enviarlo.`);
       remove(ids);
-      queryClient.invalidateQueries({ queryKey: ["products"] });
+      return refreshed;
     },
   });
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setSoldOut("");
+    setNotice("");
     send.mutate({
       ...Object.fromEntries(new FormData(event.currentTarget)),
       items: lines.map((l) => ({ product_id: l.product.id, quantity: l.quantity })),
+      expected_total: total, // el servidor lo recalcula y rechaza el pedido si no coincide
     });
   }
 
   return (
     <Drawer title="Tu pedido" onClose={onClose}>
-      <ErrorText error={soldOut} />
+      <ErrorText error={notice} />
       {!lines.length && <p className="muted">Aún no has agregado nada.</p>}
       <ul className="lines">
         {lines.map(({ product, quantity }) => (
@@ -83,7 +90,7 @@ export function CartDrawer({ profile, lines, total, change, remove, clear, onClo
             <label>Dirección<input name="address" required maxLength={200} autoComplete="street-address" defaultValue={profile?.address} /></label>
           )}
           <label>Notas (opcional)<textarea name="notes" maxLength={300} rows={2} placeholder="Sin cebolla, timbre dañado…" /></label>
-          {!soldOut && <ErrorText error={send.error} />}
+          {!notice && <ErrorText error={send.error} />}
           <button type="submit" className="button primary wide" disabled={send.isPending}>
             {send.isPending ? "Enviando…" : "Hacer pedido"}
           </button>

@@ -6,7 +6,7 @@ import { admin } from "../api";
 import { ErrorText, Pager, StatusBadge } from "../components/ui";
 import { STATUSES, STATUS_LABEL, money, nextStep, when } from "../format";
 import type { Order, OrderPage, OrderStatus } from "../types";
-import { useSummary } from "./AdminLayout";
+import { PageTitle, useSummary } from "./AdminLayout";
 import { OrderDrawer } from "./OrderDrawer";
 
 const PAGE_SIZE = 25;
@@ -88,7 +88,7 @@ export function OrdersPage() {
 
   return (
     <>
-      <title>{summary.data?.active ? `(${summary.data.active}) Pedidos` : "Pedidos"}</title>
+      <PageTitle>{summary.data?.active ? `(${summary.data.active}) Pedidos` : "Pedidos"}</PageTitle>
       <h1>Pedidos</h1>
       <dl className="stats">
         <div><dt>Por atender</dt><dd>{summary.data?.active ?? "–"}</dd></div>

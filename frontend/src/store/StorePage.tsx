@@ -12,7 +12,7 @@ import { useMyOrders } from "./MyOrdersPage";
 import { finished } from "./TrackingPage";
 import { MAX_QUANTITY, useCart } from "./useCart";
 
-export function Quantity({ product, quantity, onChange }: { product: Product; quantity: number; onChange: (delta: number) => void }) {
+export function Quantity({ product, quantity, onChange }: { product: Pick<Product, "name">; quantity: number; onChange: (delta: number) => void }) {
   const add = useRef<HTMLButtonElement>(null);
   return (
     <div className={quantity ? "stepper" : ""}>

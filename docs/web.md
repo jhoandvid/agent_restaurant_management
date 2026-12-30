@@ -9,6 +9,7 @@ La sirve la misma app (puerto 7400): Docker la compila solo, así que basta con 
 | `/pedidos` | Clientes | Sus pedidos en curso y anteriores: los 20 últimos hechos en ese navegador |
 | `/pedido/{id}` | Clientes | Seguimiento del pedido |
 | `/panel` | Administración | Todos los pedidos: búsqueda, filtros, detalle, cambio de estado y ventas del día |
+| `/panel/conversaciones` | Administración | Chats de WhatsApp y de la web, con los que requieren atención en rojo; responder y resolver |
 | `/panel/clientes` | Administración | Clientes: nombre, teléfono, dirección e historial de pedidos |
 | `/panel/productos` | Administración | Crear, editar, marcar agotado y eliminar productos con foto y receta |
 | `/panel/inventario` | Administración | Materia prima: existencias, compras, pérdidas, conteos y qué falta comprar |
@@ -47,6 +48,12 @@ make web       # compila; solo hace falta si corres la app fuera de docker
 | GET / POST | `/api/admin/products` | Listar todos / crear |
 | PATCH / DELETE | `/api/admin/products/{id}` | Editar (solo los campos enviados) / eliminar |
 | PUT | `/api/admin/products/{id}/image` | Subir foto: el archivo como cuerpo (JPG, PNG o WebP, máx. 5 MB) |
+| PATCH | `/api/orders/{id}` | El cliente edita su pedido `nuevo`: `{"items": [...]}` con todo lo que debe quedar |
+| POST | `/api/orders/{id}/cancel` | El cliente cancela su pedido `nuevo` |
+| POST | `/api/orders/{id}/help` | Pedir ayuda a un encargado: `{"kind": "cancelacion", "text": "…"}` (`cancelacion`, `cambio` o `reclamo`) |
+| GET | `/api/admin/conversations` | Conversaciones, primero las que más esperan. Filtros: `state`, `q`, `limit`, `offset` |
+| GET | `/api/admin/conversations/{instance}/{chat_id}` | Mensajes, caso y pedidos |
+| POST | `/api/admin/conversations/{instance}/{chat_id}/messages` | Responder al cliente: `{"text": "…"}`. También `/take` (callar al bot) y `/resolve` |
 | GET | `/api/admin/orders` | Pedidos, del más reciente al más antiguo. Filtros: `status` (repetible), `q`, `phone` (exacto), `since`, `limit` (máx. 100), `offset` |
 | GET | `/api/admin/summary?since=2026-01-01T00:00:00Z` | Pedidos activos y ventas desde una fecha (sin cancelados) |
 | PATCH | `/api/admin/orders/{id}` | Cambiar estado: `{"status": "preparando"}` |
@@ -64,12 +71,15 @@ Estados: `nuevo`, `preparando`, `listo`, `en_camino`, `entregado`, `cancelado`.
 curl -X POST localhost:7400/api/orders -H 'Content-Type: application/json' -d '{
   "customer_name": "Ana", "phone": "573001112233",
   "delivery": "domicilio", "address": "Calle 1 # 2-3",
-  "items": [{"product_id": 1, "quantity": 2}]
+  "items": [{"product_id": 1, "quantity": 2}],
+  "expected_total": 48000
 }'
 ```
 
-El total se calcula en el servidor con los precios de la carta. Si algo ya no está disponible responde
-`409` con los `product_ids` afectados.
+El total se calcula en el servidor con los precios de la carta. `expected_total` es obligatorio: es el total que vio el
+cliente y solo sirve para comparar. Si no coincide (cambió un precio o alguien alteró la solicitud) no se crea el pedido y
+responde `409` con el `total` correcto. Enviar `total` o `price` da `422`. Si algo ya no está disponible responde `409` con
+los `product_ids` afectados.
 
 ## Chat de pedidos
 
@@ -90,6 +100,25 @@ el formulario del carrito ya viene lleno. El cliente puede borrar todo con el bo
 
 **Privacidad.** La web no comprueba de quién es un teléfono: si alguien escribe el de otra persona, el bot no le muestra
 la dirección ni los pedidos de ese número. En WhatsApp el número sí está verificado y se usa la ficha del cliente.
+
+## Conversaciones y casos
+
+El bot abre un **caso** cuando hace falta una persona, y deja de responder en ese chat hasta que se marque resuelto:
+
+| Pide el cliente | Pedido `nuevo` | Ya entró a cocina |
+|---|---|---|
+| Cancelar | Lo cancela él o el bot | Caso para un encargado |
+| Cambiar productos | Lo edita él en la web; por WhatsApp, caso (con `claude` lo hace el bot) | Caso para un encargado |
+| Queja, reclamo o hablar con alguien | Caso | Caso |
+
+- **Rojo**: nadie ha contestado al último mensaje del cliente. **Amarillo**: ya se le contestó. Vuelve a rojo si escribe otra vez.
+- El color se calcula con los mensajes, así que responder desde Chatwoot o desde el teléfono también cuenta.
+- Marcar resuelto en el panel o resolver en Chatwoot cierra el caso, y el bot vuelve a atender. Resolver en el panel no
+  cierra la conversación en Chatwoot.
+- Para aprobar un cambio en cocina: devuelve el pedido a "Nuevo" (repone el inventario) y el cliente lo edita.
+- Al editar, lo que ya estaba pedido conserva su precio; lo agregado va al precio de hoy.
+- El cliente solo puede cambiar pedidos hechos en su mismo navegador: con el enlace se ven, pero no se tocan.
+- Las palabras que cuentan como reclamo están en `agents/guided.py` (`case_reply`).
 
 ## Clientes
 
