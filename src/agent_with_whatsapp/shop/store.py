@@ -55,6 +55,11 @@ CREATE TABLE IF NOT EXISTS customers (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_message_at TIMESTAMPTZ
 );
+CREATE TABLE IF NOT EXISTS chat_state (
+    key        TEXT PRIMARY KEY,
+    data       JSONB       NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 """
 
 # El historial sale de orders por teléfono: no se guardan totales que puedan desactualizarse
@@ -88,11 +93,16 @@ class ShopStore(Protocol):
     async def orders(self, filters: OrderFilter) -> OrderPage: ...
     async def summary(self, since: datetime) -> Summary: ...
     async def order(self, order_id: str) -> Order | None: ...
-    async def set_status(self, order_id: str, status: OrderStatus) -> Order | None: ...
+    async def set_status(
+        self, order_id: str, status: OrderStatus, only_from: OrderStatus | None = None
+    ) -> Order | None: ...
     async def customer_wrote(self, phone: str, whatsapp_name: str, data: CustomerData) -> None: ...
     async def update_customer(self, phone: str, changes: dict[str, str]) -> Customer | None: ...
     async def customer(self, phone: str) -> Customer | None: ...
     async def customers(self, filters: CustomerFilter) -> CustomerPage: ...
+    async def chat_state(self, key: str) -> dict[str, Any] | None: ...
+    async def save_chat_state(self, key: str, data: dict[str, Any]) -> None: ...
+    async def delete_chat_state(self, key: str) -> None: ...
 
 
 def _lines(data: OrderIn, products: Iterable[Product]) -> list[OrderLine]:
@@ -246,9 +256,14 @@ class PostgresShop:
         row = await self.pool.fetchrow("SELECT * FROM orders WHERE id = $1", order_id)
         return self._order(row) if row else None
 
-    async def set_status(self, order_id: str, status: OrderStatus) -> Order | None:
+    async def set_status(
+        self, order_id: str, status: OrderStatus, only_from: OrderStatus | None = None
+    ) -> Order | None:
         async with self.pool.acquire() as conn, conn.transaction():
-            row = await conn.fetchrow("UPDATE orders SET status = $2 WHERE id = $1 RETURNING *", order_id, status)
+            row = await conn.fetchrow(
+                "UPDATE orders SET status = $2 WHERE id = $1 AND ($3::text IS NULL OR status = $3) RETURNING *",
+                order_id, status, only_from,
+            )
             if row is None:
                 return None
             order = self._order(row)
@@ -292,6 +307,20 @@ class PostgresShop:
         )
         return CustomerPage(items=[Customer(**r) for r in rows], total=total)
 
+    async def chat_state(self, key: str) -> dict[str, Any] | None:
+        data = await self.pool.fetchval("SELECT data FROM chat_state WHERE key = $1", key)
+        return json.loads(data) if data else None
+
+    async def save_chat_state(self, key: str, data: dict[str, Any]) -> None:
+        await self.pool.execute(
+            "INSERT INTO chat_state (key, data) VALUES ($1, $2::jsonb) "
+            "ON CONFLICT (key) DO UPDATE SET data = excluded.data, updated_at = now()",
+            key, json.dumps(data),
+        )
+
+    async def delete_chat_state(self, key: str) -> None:
+        await self.pool.execute("DELETE FROM chat_state WHERE key = $1", key)
+
 
 class MemoryShop:
     """Para pruebas o si no hay DATABASE_URL (se pierde al reiniciar)."""
@@ -303,6 +332,7 @@ class MemoryShop:
         self._images: dict[int, tuple[str, bytes]] = {}
         self._orders: dict[str, Order] = {}
         self._customers: dict[str, dict[str, Any]] = {}
+        self._chats: dict[str, dict[str, Any]] = {}
 
     async def products(self, only_available: bool = False) -> list[Product]:
         return [p for p in self._products.values() if p.available or not only_available]
@@ -374,8 +404,10 @@ class MemoryShop:
     async def order(self, order_id: str) -> Order | None:
         return self._orders.get(order_id)
 
-    async def set_status(self, order_id: str, status: OrderStatus) -> Order | None:
-        if order_id not in self._orders:
+    async def set_status(
+        self, order_id: str, status: OrderStatus, only_from: OrderStatus | None = None
+    ) -> Order | None:
+        if order_id not in self._orders or only_from not in (None, self._orders[order_id].status):
             return None
         self._orders[order_id] = self._orders[order_id].model_copy(update={"status": status})
         self.inventory.order_changed(self._orders[order_id])
@@ -416,3 +448,12 @@ class MemoryShop:
         ]
         found.sort(key=lambda c: max(d for d in (c.last_message_at, c.last_order_at, c.created_at) if d), reverse=True)
         return CustomerPage(items=found[filters.offset : filters.offset + filters.limit], total=len(found))
+
+    async def chat_state(self, key: str) -> dict[str, Any] | None:
+        return self._chats.get(key)
+
+    async def save_chat_state(self, key: str, data: dict[str, Any]) -> None:
+        self._chats[key] = data
+
+    async def delete_chat_state(self, key: str) -> None:
+        self._chats.pop(key, None)

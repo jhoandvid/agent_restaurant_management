@@ -52,6 +52,13 @@ class IncomingMessage(BaseModel):
         return number if re.fullmatch(r"[0-9]{7,15}", number) else None
 
     @classmethod
+    def from_web(cls, instance: str, chat_id: str, text: str) -> "IncomingMessage":
+        return cls(
+            instance=instance, message_id="", remote_jid=chat_id, number="", from_me=False, is_group=False,
+            message_type="conversation", text=text, timestamp=datetime.now(tz=timezone.utc),
+        )
+
+    @classmethod
     def from_event(cls, event: WebhookEvent) -> "IncomingMessage | None":
         data = event.data
         if isinstance(data, list):  # algunas versiones envían lista

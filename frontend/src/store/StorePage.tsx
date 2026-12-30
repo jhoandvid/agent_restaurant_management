@@ -2,11 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Minus, Plus, ShoppingBag } from "lucide-react";
 import { useRef, useState } from "react";
 import { Link } from "react-router";
-import { api, useStoreName } from "../api";
+import { api, useStore } from "../api";
 import { ErrorText, Photo } from "../components/ui";
 import { money } from "../format";
 import type { Product } from "../types";
 import { CartDrawer } from "./CartDrawer";
+import { ChatWidget, useSession } from "./ChatWidget";
 import { MAX_QUANTITY, useCart } from "./useCart";
 
 export function Quantity({ product, quantity, onChange }: { product: Product; quantity: number; onChange: (delta: number) => void }) {
@@ -44,12 +45,14 @@ export function Quantity({ product, quantity, onChange }: { product: Product; qu
 }
 
 export function StorePage() {
-  const name = useStoreName();
+  const { data: store } = useStore();
+  const name = store?.name ?? "";
+  const { data: session } = useSession();
   const { data: products = [], error, isPending } = useQuery({
     queryKey: ["products"],
     queryFn: () => api<Product[]>("/products"),
   });
-  const { cart, change, remove, clear } = useCart();
+  const { cart, change, remove, clear, replace } = useCart();
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const lastOrder = localStorage.getItem("order");
@@ -115,7 +118,8 @@ export function StorePage() {
           <span>Ver pedido ({count})</span><strong>{money(total)}</strong>
         </button>
       )}
-      {open && <CartDrawer lines={lines} total={total} change={change} remove={remove} clear={clear} onClose={() => setOpen(false)} />}
+      {store?.chat && !open && <ChatWidget cart={cart} count={count} total={total} change={change} replaceCart={replace} />}
+      {open && <CartDrawer profile={session?.profile} lines={lines} total={total} change={change} remove={remove} clear={clear} onClose={() => setOpen(false)} />}
     </div>
   );
 }

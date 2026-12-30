@@ -1,13 +1,10 @@
-from types import SimpleNamespace as NS
-
 import pytest
 from fastapi.testclient import TestClient
 
 from agent_with_whatsapp import handlers, pipeline
 from agent_with_whatsapp.agents import Reply, Turn
-from agent_with_whatsapp.agents.claude import ClaudeAgent, build_messages
+from agent_with_whatsapp.agents.order_tools import customer_card
 from agent_with_whatsapp.app import app
-from agent_with_whatsapp.evolution import IncomingMessage
 from agent_with_whatsapp.shop import CustomerData, MemoryShop, extract_customer
 from agent_with_whatsapp.shop.models import OrderIn
 from conftest import wa_event
@@ -69,30 +66,9 @@ async def test_agent_sees_history_and_saves_data(ctx):
     for key, msgs in await ctx.buffer.claim_due():
         await pipeline.process_batch(key, msgs, ctx)
     assert ctx.agent.turn.customer.orders == 1
-    assert "Hamburguesa clásica" in build_messages(ctx.agent.turn)[-1]["content"]
+    assert "Hamburguesa clásica" in await customer_card(ctx.agent.turn.desk)
     c = await ctx.shop.customer(PHONE)
     assert (c.name, c.address) == ("Ana", "Finca El Roble")
-
-
-async def test_claude_saves_customer_and_then_replies(settings, monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
-    calls = []
-    answers = [
-        NS(stop_reason="tool_use", content=[
-            NS(type="tool_use", id="t1", name="save_customer", input={"name": "Ana", "address": ""})]),
-        NS(stop_reason="end_turn", content=[NS(type="text", text="¡Hola, Ana!")]),
-    ]
-
-    async def create(**kw):
-        calls.append(list(kw["messages"]))
-        return answers[len(calls) - 1]
-
-    agent = ClaudeAgent(settings)
-    agent.client = NS(beta=NS(messages=NS(create=create)))
-    msg = IncomingMessage.from_event(wa_event("aquí Ana", "A1"))
-    reply = await agent.reply(Turn("main", msg.remote_jid, msg.number, "Ana", [msg]))
-    assert reply == Reply(text="¡Hola, Ana!", customer=CustomerData(name="Ana"))
-    assert calls[1][-1]["content"][0]["tool_use_id"] == "t1"
 
 
 def test_admin_customers():

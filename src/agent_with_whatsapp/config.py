@@ -21,13 +21,19 @@ class Settings(BaseSettings):
     # ---------------- Web del restaurante ----------------
     restaurant_name: str = "Mi restaurante"
 
+    # Chat de pedidos de la página: auto | claude | guided | none | "paquete.modulo:Clase"
+    # auto = claude si hay ANTHROPIC_API_KEY; si no, guided (sin IA)
+    web_agent: str = "auto"
+    # Mensajes al día que puede atender Claude en la web (es pública y cada uno cuesta). Después responde guided
+    web_chat_daily_limit: int = 500
+
     # ---------------- Infra ----------------
     redis_url: str = "redis://localhost:7479/0"
     database_url: str = ""
     log_level: str = "INFO"
 
     # ---------------- Agente ----------------
-    # generic | none | echo | claude | "paquete.modulo:Clase" (tu propio agente)
+    # generic | none | echo | guided | claude | "paquete.modulo:Clase" (tu propio agente)
     agent: str = "generic"
     # Mensaje del agente "generic" y respaldo si otro agente no devuelve nada o falla
     agent_generic_message: str = (
@@ -35,6 +41,7 @@ class Settings(BaseSettings):
     )
     # El agente "generic" responde como máximo una vez cada N horas por chat
     agent_generic_cooldown_hours: float = 12.0
+    anthropic_api_key: str = Field(default="", repr=False)
     agent_model: str = "claude-opus-5-5"
     # low | medium | high | xhigh | max (chat suele ir bien en low/medium)
     agent_effort: str = "medium"

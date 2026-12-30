@@ -7,6 +7,7 @@ os.environ.update(
     APP_API_KEY="test-app-api-key-0123456789abc",
     DATABASE_URL="",
     AGENT="none",
+    ANTHROPIC_API_KEY="",
     CHATWOOT_ACCOUNT_ID="",
     CHATWOOT_API_TOKEN="",
 )

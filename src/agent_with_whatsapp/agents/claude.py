@@ -7,8 +7,8 @@ from typing import Any
 import anthropic
 
 from ..config import Settings
-from ..shop import CustomerData
-from .base import HistoryItem, Reply, Turn
+from .base import WEB, HistoryItem, Reply, Turn
+from .order_tools import ORDER_GUIDE, ORDER_TOOLS, SHOW_TOOL, customer_card, run_tool
 
 log = logging.getLogger(__name__)
 
@@ -41,41 +41,25 @@ TRANSFER_TOOL: dict[str, Any] = {
     "strict": True,
 }
 
-SAVE_CUSTOMER_TOOL: dict[str, Any] = {
-    "name": "save_customer",
-    "description": (
-        "Guarda en la ficha del cliente su nombre o su dirección de domicilio. Úsala cuando el cliente dé o corrija "
-        "un dato propio que no esté ya en su ficha. No guardes datos de otras personas ni nada que no haya dicho. "
-        "El teléfono ya se conoce. No le anuncies al cliente que guardas sus datos."
-    ),
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "name": {"type": "string", "description": "Nombre del cliente, o vacío si no lo dio."},
-            "address": {
-                "type": "string",
-                "description": "Dirección completa con apartamento, barrio y referencias, o vacío si no la dio.",
-            },
-        },
-        "required": ["name", "address"],
-        "additionalProperties": False,
-    },
-    "strict": True,
-}
-
-MAX_STEPS = 4  # llamadas al modelo por turno
+MAX_STEPS = 10  # llamadas al modelo por turno
 
 
 class ClaudeAgent:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self.client = anthropic.AsyncAnthropic()
+        self.client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key or None)
         path = Path(settings.agent_system_prompt_file)
-        self.system_prompt = path.read_text(encoding="utf-8").strip() if path.is_file() else DEFAULT_SYSTEM_PROMPT
+        prompt = path.read_text(encoding="utf-8").strip() if path.is_file() else DEFAULT_SYSTEM_PROMPT
+        self.system_prompt = f"Restaurante: {settings.restaurant_name}\n\n{prompt}\n\n{ORDER_GUIDE}"
+
+    async def close(self) -> None:
+        await self.client.close()
 
     async def reply(self, turn: Turn) -> Reply | None:
-        messages = build_messages(turn)
-        customer = CustomerData()
+        desk = turn.desk
+        messages = build_messages(turn, await customer_card(desk) if desk else "")
+        # En la web no hay un asesor que reciba el chat
+        tools = [*(ORDER_TOOLS if desk else []), SHOW_TOOL if turn.instance == WEB else TRANSFER_TOOL]
         text: str | None = None
         for _ in range(MAX_STEPS):
             response = await self.client.beta.messages.create(
@@ -83,7 +67,7 @@ class ClaudeAgent:
                 max_tokens=self.settings.agent_max_tokens,
                 system=self.system_prompt,
                 messages=messages,
-                tools=[TRANSFER_TOOL, SAVE_CUSTOMER_TOOL],
+                tools=tools,
                 tool_choice={"type": "auto"},
                 output_config={"effort": self.settings.agent_effort},
                 cache_control={"type": "ephemeral"},
@@ -94,7 +78,7 @@ class ClaudeAgent:
 
             if response.stop_reason == "refusal":
                 log.warning("Claude rechazó la solicitud (%s): traspaso a humano", response.stop_details)
-                return Reply(handoff=True, handoff_reason="El modelo no pudo atender la solicitud", customer=customer)
+                return Reply(handoff=True, handoff_reason="El modelo no pudo atender la solicitud")
 
             text = "\n".join(b.text for b in response.content if b.type == "text").strip() or text
             if response.stop_reason != "tool_use":
@@ -106,18 +90,19 @@ class ClaudeAgent:
                 if block.type != "tool_use":
                     continue
                 data = block.input if isinstance(block.input, dict) else {}
+                content, failed = "Hecho", False
                 if block.name == "transfer_to_human":
                     transfer = data
-                elif block.name == "save_customer":
-                    customer.name = str(data.get("name") or "").strip()[:80] or customer.name
-                    customer.address = str(data.get("address") or "").strip()[:200] or customer.address
-                results.append({"type": "tool_result", "tool_use_id": block.id, "content": "Hecho"})
+                elif desk:
+                    content, failed = await run_tool(desk, block.name, data)
+                results.append(
+                    {"type": "tool_result", "tool_use_id": block.id, "content": content, "is_error": failed}
+                )
             if transfer is not None:
                 return Reply(
                     text=transfer.get("message_to_customer") or text,
                     handoff=True,
                     handoff_reason=transfer.get("reason"),
-                    customer=customer,
                 )
             messages += [{"role": "assistant", "content": response.content}, {"role": "user", "content": results}]
 
@@ -126,28 +111,17 @@ class ClaudeAgent:
         if not text:
             log.warning("Claude no devolvió texto: se envía el mensaje genérico")
             text = self.settings.agent_generic_message
-        return Reply(text=text, customer=customer)
+        return Reply(text=text)
 
 
-def build_messages(turn: Turn) -> list[dict[str, Any]]:
+def build_messages(turn: Turn, card: str = "") -> list[dict[str, Any]]:
     """Historial + mensajes nuevos en formato Messages API (debe empezar por 'user')."""
     msgs: list[dict[str, Any]] = [_to_param(h) for h in turn.history]
     while msgs and msgs[0]["role"] != "user":
         msgs.pop(0)
-    header = f"[Cliente: {turn.contact_name or 'sin nombre'} | +{turn.number}]\n" if not msgs else ""
-    msgs.append({"role": "user", "content": header + _customer_card(turn) + turn.text})
+    header = f"[Cliente: {turn.contact_name or 'sin nombre'} | +{turn.number}]\n" if not msgs and turn.number else ""
+    msgs.append({"role": "user", "content": header + card + turn.text})
     return msgs
-
-
-def _customer_card(turn: Turn) -> str:
-    """Ficha y últimos pedidos. Va en el mensaje nuevo (no en el prompt) para no invalidar la caché."""
-    lines = []
-    if turn.customer and (turn.customer.name or turn.customer.address):
-        lines.append(f"Nombre: {turn.customer.name or '?'} | Dirección: {turn.customer.address or '?'}")
-    for order in turn.orders:
-        items = ", ".join(f"{i.quantity} x {i.name}" for i in order.items)
-        lines.append(f"Pedido #{order.number} ({order.created_at:%Y-%m-%d}, {order.status}): {items}. Total ${order.total}")
-    return "[Ficha del cliente, datos guardados:\n" + "\n".join(lines) + "]\n" if lines else ""
 
 
 def _to_param(item: HistoryItem) -> dict[str, Any]:

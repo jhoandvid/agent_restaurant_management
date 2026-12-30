@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from redis.asyncio import Redis
 
-from . import handlers, pipeline
+from . import handlers, pipeline, webchat
 from .agents import load_agent
 from .conversation import Handoff, MemoryStore, MessageBuffer, PostgresStore, Store
 from .integrations.chatwoot import ChatwootClient, chat_ids_from_chatwoot
@@ -79,6 +79,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         shop=app.state.shop,
     )
     app.state.ctx = ctx
+    app.state.web_chat = web_chat = webchat.WebChat(settings)
+    log.info("Chat web: %s", type(web_chat.agent).__name__ if web_chat.agent else "desactivado")
 
     stop = asyncio.Event()
     tasks: list[asyncio.Task] = []
@@ -104,6 +106,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await chatwoot.close()
     if agent and hasattr(agent, "close"):
         await agent.close()
+    if web_chat.agent and hasattr(web_chat.agent, "close"):
+        await web_chat.agent.close()
     await store.close()
     await evolution.close()
     await redis.aclose()
@@ -148,6 +152,7 @@ async def ensure_instance(evolution: EvolutionClient, retries: int = 30, delay: 
 
 app = FastAPI(title="Agent with WhatsApp", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(create_router(settings.restaurant_name, require_api_key))
+app.include_router(webchat.router)
 app.mount("/static", StaticFiles(directory=WEB_DIR / "static", check_dir=False), name="static")
 
 

@@ -29,5 +29,5 @@ export function useCart() {
     localStorage.removeItem("cart-v2");
     setCart({});
   };
-  return { cart, change, remove, clear };
+  return { cart, change, remove, clear, replace: setCart };
 }

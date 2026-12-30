@@ -3,9 +3,11 @@ from datetime import datetime
 from typing import Literal, Protocol, runtime_checkable
 
 from ..evolution.schemas import IncomingMessage
-from ..shop import Customer, CustomerData, Order
+from ..shop import Customer, CustomerData, Order, OrderDesk
 
 Role = Literal["user", "assistant", "human"]
+
+WEB = "@web"  # Turn.instance del chat de la página
 
 
 @dataclass(frozen=True)
@@ -29,6 +31,7 @@ class Turn:
     history: list[HistoryItem] = field(default_factory=list)
     customer: Customer | None = None  # lo que ya se sabe del cliente
     orders: list[Order] = field(default_factory=list)  # sus últimos pedidos, del más reciente al más antiguo
+    desk: OrderDesk | None = None  # carta, carrito, datos y pedidos: todo lo que puede hacer el cliente
 
     @property
     def text(self) -> str:

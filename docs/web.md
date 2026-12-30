@@ -5,7 +5,7 @@ La sirve la misma app (puerto 7400): Docker la compila solo, así que basta con 
 
 | Página | Para quién | Qué hace |
 |---|---|---|
-| `/` | Clientes | Carta con fotos, carrito y pedido |
+| `/` | Clientes | Carta con fotos, carrito, pedido y chat para pedir conversando |
 | `/pedido/{id}` | Clientes | Seguimiento del pedido |
 | `/panel` | Administración | Todos los pedidos: búsqueda, filtros, detalle, cambio de estado y ventas del día |
 | `/panel/clientes` | Administración | Clientes: nombre, teléfono, dirección e historial de pedidos |
@@ -32,6 +32,7 @@ make web       # compila; solo hace falta si corres la app fuera de docker
 | GET | `/api/store` | Nombre del restaurante |
 | GET | `/api/products` | Productos disponibles |
 | POST | `/api/orders` | Crear un pedido |
+| GET / POST / DELETE | `/api/chat` | Conversación de este navegador / enviar `{"text", "cart"}` / olvidar los datos |
 | GET | `/api/orders/{id}` | Estado de un pedido (sin datos personales) |
 | GET / POST | `/api/admin/products` | Listar todos / crear |
 | PATCH / DELETE | `/api/admin/products/{id}` | Editar (solo los campos enviados) / eliminar |
@@ -59,6 +60,25 @@ curl -X POST localhost:7400/api/orders -H 'Content-Type: application/json' -d '{
 
 El total se calcula en el servidor con los precios de la carta. Si algo ya no está disponible responde
 `409` con los `product_ids` afectados.
+
+## Chat de pedidos
+
+El botón "Pedir por chat" abre un bot que toma el pedido completo: muestra la carta, llena el mismo carrito de la página,
+pide los datos que falten, confirma, y luego sirve para ver, repetir o cancelar pedidos.
+
+| `WEB_AGENT` | Quién responde |
+|---|---|
+| `auto` (por defecto) | Claude si hay `ANTHROPIC_API_KEY`; si no, el guiado |
+| `guided` | Preguntas y botones, sin IA ni costo. Entiende frases como "2 hamburguesas y una limonada" |
+| `claude` | Conversación libre. Si falla o se llega a `WEB_CHAT_DAILY_LIMIT`, sigue el guiado |
+| `none` | Sin chat |
+
+**Sesión.** Una cookie `HttpOnly` identifica al navegador durante 180 días. Con ella se recuerdan nombre, teléfono,
+dirección, conversación y pedidos (tabla `chat_state`), así que en la próxima compra el bot pregunta "¿Te lo envío ahí?" y
+el formulario del carrito ya viene lleno. El cliente puede borrar todo con el botón de la papelera.
+
+**Privacidad.** La web no comprueba de quién es un teléfono: si alguien escribe el de otra persona, el bot no le muestra
+la dirección ni los pedidos de ese número. En WhatsApp el número sí está verificado y se usa la ficha del cliente.
 
 ## Clientes
 

@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from .agents.base import Reply, Turn, render_message
 from .evolution.client import EvolutionError
 from .evolution.schemas import IncomingMessage
-from .shop import CustomerData, OrderFilter
+from .shop import CustomerData, OrderDesk, OrderFilter
 
 if TYPE_CHECKING:
     from .config import Settings
@@ -78,6 +78,8 @@ async def process_batch(key: str, msgs: list[IncomingMessage], ctx: "Context") -
             instance=instance, chat_id=chat_id, number=last.number,
             contact_name=last.push_name, messages=msgs, history=history,
         )
+        # Sin teléfono (LID) la conversación se recuerda igual, pero como no verificada
+        turn.desk = await OrderDesk.open(ctx.shop, f"wa:{last.phone or chat_id}", last.phone)
         if last.phone:
             turn.customer = await ctx.shop.customer(last.phone)
             turn.orders = (await ctx.shop.orders(OrderFilter(phone=last.phone, limit=3))).items
@@ -122,6 +124,8 @@ async def _deliver(reply: Reply | None, turn: Turn, ctx: "Context") -> tuple[str
     if reply is None:
         return None, None
     text = reply.text or (ctx.settings.handoff_message if reply.handoff else None)
+    if text and turn.desk:
+        text += _as_text(turn.desk)
     sent_id = None
     if text:
         await ctx.handoff.expect_bot_message(turn.instance, turn.chat_id, text)
@@ -139,6 +143,13 @@ async def _deliver(reply: Reply | None, turn: Turn, ctx: "Context") -> tuple[str
             except Exception:
                 log.exception("No se pudo marcar el traspaso en Chatwoot")
     return sent_id, text
+
+
+def _as_text(desk: OrderDesk) -> str:
+    """WhatsApp no tiene las tarjetas ni los botones de la web: van escritos."""
+    parts = [f"• {p.name}: ${p.price:,}".replace(",", ".") for p in desk.products]
+    text = "\n\n" + "\n".join(parts) if parts else ""
+    return text + ("\n\nPuedes responder: " + " / ".join(desk.options) if desk.options else "")
 
 
 async def _send_generic_fallback(instance: str, chat_id: str, ctx: "Context") -> None:

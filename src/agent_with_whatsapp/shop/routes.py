@@ -4,6 +4,7 @@ Público:  /  ·  /pedido/{id}  ·  GET /api/store  ·  GET /api/products  ·  P
 Personal: /panel  ·  /api/admin/*  (header X-API-Key; el inventario está en inventory_routes.py)
 """
 
+import logging
 from collections.abc import Callable
 from pathlib import Path as FilePath
 from typing import Annotated, Any
@@ -12,12 +13,16 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Res
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import AwareDatetime
 
+from .desk import OrderDesk
 from .inventory_routes import add_inventory_routes
 from .models import (
     Customer, CustomerFilter, CustomerPage, CustomerPatch, Order, OrderFilter, OrderIn, OrderPage, OrderTracking,
     Product, ProductIn, ProductPatch, StatusIn, Summary,
 )
+from .session import ensure_visitor
 from .store import ProductsUnavailable, ShopStore
+
+log = logging.getLogger(__name__)
 
 # Lo genera "make web" (o el Dockerfile) a partir de frontend/
 WEB_DIR = FilePath(__file__).parent.parent / "web" / "dist"
@@ -73,8 +78,9 @@ def create_router(restaurant_name: str, require_api_key: Callable[..., None]) ->
 
     # ---------------- API pública ----------------
     @router.get("/api/store")
-    async def store_info() -> dict[str, str]:
-        return {"name": restaurant_name}
+    async def store_info(request: Request) -> dict[str, Any]:
+        chat = getattr(request.app.state, "web_chat", None)
+        return {"name": restaurant_name, "chat": bool(chat and chat.agent)}
 
     @router.get("/api/products")
     async def list_products(shop: Shop) -> list[Product]:
@@ -90,14 +96,20 @@ def create_router(restaurant_name: str, require_api_key: Callable[..., None]) ->
         )
 
     @router.post("/api/orders", status_code=201, response_model=OrderTracking)
-    async def create_order(body: OrderIn, shop: Shop) -> Any:
+    async def create_order(body: OrderIn, shop: Shop, request: Request, response: Response) -> Any:
         try:
-            return await shop.create_order(body)
+            order = await shop.create_order(body)
         except ProductsUnavailable as exc:
             raise HTTPException(
                 status_code=409,
                 detail={"message": "Hay productos que ya no están disponibles", "product_ids": exc.product_ids},
             ) from exc
+        try:
+            # El navegador recuerda los datos para el próximo pedido y para el chat
+            await (await OrderDesk.open(shop, ensure_visitor(request, response))).remember(order)
+        except Exception:  # el pedido ya está hecho
+            log.exception("No se pudo guardar la sesión web")
+        return order
 
     @router.get("/api/orders/{order_id}", response_model=OrderTracking)
     async def track_order(order_id: str, shop: Shop) -> Any:

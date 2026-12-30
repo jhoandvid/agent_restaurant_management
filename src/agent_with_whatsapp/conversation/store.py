@@ -27,6 +27,7 @@ CREATE INDEX IF NOT EXISTS messages_chat_idx ON messages (instance, chat_id, id 
 class Store(Protocol):
     async def add(self, instance: str, chat_id: str, role: Role, content: str, wa_message_id: str | None = None) -> None: ...
     async def history(self, instance: str, chat_id: str, limit: int) -> list[HistoryItem]: ...
+    async def clear(self, instance: str, chat_id: str) -> None: ...
     async def close(self) -> None: ...
 
 
@@ -62,6 +63,9 @@ class PostgresStore:
         )
         return [HistoryItem(r["role"], r["content"], r["created_at"]) for r in reversed(rows)]
 
+    async def clear(self, instance: str, chat_id: str) -> None:
+        await self.pool.execute("DELETE FROM messages WHERE instance = $1 AND chat_id = $2", instance, chat_id)
+
     async def close(self) -> None:
         await self.pool.close()
 
@@ -77,6 +81,9 @@ class MemoryStore:
 
     async def history(self, instance: str, chat_id: str, limit: int) -> list[HistoryItem]:
         return self._data[(instance, chat_id)][-limit:]
+
+    async def clear(self, instance: str, chat_id: str) -> None:
+        self._data.pop((instance, chat_id), None)
 
     async def close(self) -> None:
         pass

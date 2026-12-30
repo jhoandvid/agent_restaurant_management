@@ -10,6 +10,7 @@ En `.env` y luego `make restart-app`:
 |---|---|
 | `generic` | **Por defecto.** Responde `AGENT_GENERIC_MESSAGE`, como máximo una vez cada `AGENT_GENERIC_COOLDOWN_HOURS` (12 h) por chat. |
 | `none` | Sin respuesta. Solo se reciben y registran eventos. |
+| `guided` | Toma pedidos con preguntas, sin IA ni costo (es también el chat de la web, ver [web.md](web.md)). |
 | `echo` | Prueba: repite lo que recibe. Escribe *humano* para probar el traspaso. |
 | `claude` | Agente con Claude. Requiere `ANTHROPIC_API_KEY`. |
 | `paquete.modulo:Clase` | Tu propio agente. |
@@ -56,6 +57,7 @@ librería o proveedor: añádela con `uv add <paquete>`.
 | `turn.history` | Conversación previa (`HistoryItem(role, content, created_at)`), roles `user`, `assistant` y `human` (asesor) |
 | `turn.number` / `turn.contact_name` | Número y nombre de WhatsApp del cliente |
 | `turn.customer` / `turn.orders` | Ficha del cliente (nombre, dirección, total de pedidos) y sus 3 últimos pedidos |
+| `turn.desk` | Mesa de pedidos: `menu()`, `cart()`, `set_quantity()`, `save_customer()`, `place()`, `orders()`, `cancel()` |
 | `turn.chat_id` / `turn.instance` | Identificadores del chat y de la instancia |
 
 Para descargar un adjunto: `await ctx.evolution.get_media_base64(msg.message_id, instance)` (pásale el
@@ -81,8 +83,9 @@ cliente no quede sin respuesta. El agente Claude también lo envía si el modelo
 - **Memoria**: recibe los últimos `AGENT_HISTORY_LIMIT` mensajes del chat.
 - **Herramienta `transfer_to_human`**: Claude decide cuándo pasar a un asesor (pedido del cliente, enojo,
   pagos/reclamos…) y escribe el mensaje de aviso.
-- **Herramienta `save_customer`**: guarda el nombre y la dirección que diga el cliente. Claude recibe la ficha y los
-  últimos pedidos, así no vuelve a preguntar lo que ya se sabe.
+- **Herramientas de pedidos** (`agents/order_tools.py`): `get_menu`, `update_cart`, `save_customer`, `place_order`,
+  `get_orders` y `cancel_order`. Claude recibe la ficha, el carrito y los últimos pedidos: si ya hay dirección, pregunta si
+  se lo envía ahí. Los precios, el total confirmado y qué se puede cancelar los valida el código, no el modelo.
 - **Respaldo ante rechazos**: si el modelo rechaza una solicitud, la API reintenta con el modelo de respaldo
   recomendado (`fallbacks: "default"`); si aun así la rechaza, se pasa a un humano.
 - **Caché de prompt** para abaratar los mensajes repetidos del historial.

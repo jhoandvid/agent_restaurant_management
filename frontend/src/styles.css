@@ -118,6 +118,35 @@ textarea { resize: vertical; }
 .timeline .current { color: var(--ink); font-weight: 700; }
 .cancelled { margin: 24px 0; padding: 14px 16px; border-radius: 10px; background: #fbdcda; color: #6f140f; }
 
+/* Chat de pedidos */
+.chat-open { position: fixed; z-index: 2; right: 20px; bottom: 20px; min-height: 52px; border-radius: 26px; box-shadow: 0 6px 20px #12291f40; }
+.chat { position: fixed; z-index: 3; right: 20px; bottom: 20px; display: flex; flex-direction: column; width: 400px; height: min(660px, 100dvh - 40px); overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); box-shadow: 0 12px 40px #12291f40; animation: slide .18s ease-out; }
+.chat-head { display: flex; align-items: center; gap: 8px; padding: 12px 12px 12px 18px; background: var(--brand); color: #fff; }
+.chat-head h2 { flex: 1; font-size: 1.15rem; }
+.chat-head .icon-button { background: none; border: 0; }
+.chat-head .icon-button:hover:enabled { background: #ffffff24; }
+.chat-head :focus-visible { outline-color: var(--accent); }
+.chat-log { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; padding: 16px; background: var(--wash); }
+.chat-turn { display: grid; gap: 10px; min-width: 0; }
+.bubble { justify-self: start; align-self: flex-start; max-width: 86%; padding: 10px 14px; border-radius: 14px 14px 14px 4px; background: var(--paper); white-space: pre-line; overflow-wrap: anywhere; }
+.bubble.mine { justify-self: end; border-radius: 14px 14px 4px 14px; background: var(--brand); color: #fff; }
+.typing { display: flex; gap: 5px; padding: 15px 14px; }
+.typing span { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); animation: pulse .6s ease-in-out infinite alternate; }
+.typing span:nth-child(2) { animation-delay: .2s; } .typing span:nth-child(3) { animation-delay: .4s; }
+.chat-products { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; }
+.chat-products li { flex: none; width: 156px; display: flex; flex-direction: column; gap: 4px; padding: 8px; border-radius: 12px; background: var(--paper); }
+.chat-products .muted { margin-bottom: auto; }
+.chat-products .button { width: 100%; }
+.chat-products .stepper { display: flex; justify-content: space-between; }
+.chat .last-order { margin: 0; }
+.chat-foot { display: grid; gap: 10px; padding: 12px; border-top: 1px solid var(--line); }
+.chat-foot .chips { flex-wrap: wrap; }
+.chat-foot .chips button { min-height: 40px; }
+.chat-foot form { display: flex; gap: 8px; }
+.chat-foot .send { flex: none; background: var(--brand); border-color: var(--brand); color: #fff; }
+.chat-foot .send:hover:enabled { background: var(--brand-dark); }
+.chat-cart { justify-content: space-between; }
+
 /* Administración */
 .login { min-height: 100dvh; display: grid; place-items: center; padding: 16px; background: var(--brand); }
 .login form { width: min(400px, 100%); padding: 32px; border-radius: var(--radius); background: var(--paper); }
@@ -220,6 +249,9 @@ textarea { resize: vertical; }
   .button.small { min-height: 44px; }
 }
 @media (max-width: 560px) {
+  .chat-open { right: 16px; bottom: 16px; }
+  .chat-open.above-cart { bottom: 80px; }
+  .chat { inset: 0; width: auto; height: 100dvh; border: 0; border-radius: 0; }
   .menu-grid { grid-template-columns: 1fr 1fr; gap: 26px 12px; }
   .dish-foot { flex-direction: column; align-items: stretch; }
   .dish-foot .button { width: 100%; }

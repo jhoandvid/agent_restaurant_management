@@ -21,6 +21,27 @@ export interface OrderTracking {
   created_at: string;
 }
 
+/** Datos que este navegador recuerda del cliente. */
+export interface Profile {
+  name: string;
+  phone: string;
+  address: string;
+}
+
+export interface ChatHistory {
+  messages: { role: "user" | "assistant"; text: string }[];
+  profile: Profile;
+}
+
+export interface ChatReply {
+  text: string;
+  products: Product[];
+  options: string[];
+  cart: Record<number, number>;
+  order: OrderTracking | null;
+  profile: Profile;
+}
+
 export interface Order extends OrderTracking {
   customer_name: string;
   phone: string;

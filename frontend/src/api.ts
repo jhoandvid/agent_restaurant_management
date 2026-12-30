@@ -75,7 +75,7 @@ export async function admin<T>(path: string, options: Options = {}): Promise<T> 
   }
 }
 
-export function useStoreName(): string {
-  const { data } = useQuery({ queryKey: ["store"], queryFn: () => api<{ name: string }>("/store"), staleTime: Infinity });
-  return data?.name ?? "";
-}
+export const useStore = () =>
+  useQuery({ queryKey: ["store"], queryFn: () => api<{ name: string; chat: boolean }>("/store"), staleTime: Infinity });
+
+export const useStoreName = () => useStore().data?.name ?? "";

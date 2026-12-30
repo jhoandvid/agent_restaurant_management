@@ -4,10 +4,11 @@ import { useNavigate } from "react-router";
 import { ApiError, api } from "../api";
 import { Drawer, ErrorText } from "../components/ui";
 import { money } from "../format";
-import type { Delivery, OrderTracking, Product } from "../types";
+import type { Delivery, OrderTracking, Product, Profile } from "../types";
 import { Quantity } from "./StorePage";
 
 interface Props {
+  profile?: Profile; // de un pedido anterior en este navegador
   lines: { product: Product; quantity: number }[];
   total: number;
   change: (id: number, delta: number) => void;
@@ -16,7 +17,7 @@ interface Props {
   onClose: () => void;
 }
 
-export function CartDrawer({ lines, total, change, remove, clear, onClose }: Props) {
+export function CartDrawer({ profile, lines, total, change, remove, clear, onClose }: Props) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [delivery, setDelivery] = useState<Delivery>("domicilio");
@@ -27,6 +28,7 @@ export function CartDrawer({ lines, total, change, remove, clear, onClose }: Pro
     onSuccess: (order) => {
       localStorage.setItem("order", order.id);
       clear();
+      queryClient.invalidateQueries({ queryKey: ["chat"] });
       navigate(`/pedido/${order.id}`);
     },
     onError: (error) => {
@@ -75,10 +77,10 @@ export function CartDrawer({ lines, total, change, remove, clear, onClose }: Pro
               </label>
             ))}
           </fieldset>
-          <label>Nombre<input name="customer_name" required maxLength={80} autoComplete="name" /></label>
-          <label>WhatsApp<input name="phone" type="tel" required maxLength={25} autoComplete="tel" placeholder="300 123 4567" /></label>
+          <label>Nombre<input name="customer_name" required maxLength={80} autoComplete="name" defaultValue={profile?.name} /></label>
+          <label>WhatsApp<input name="phone" type="tel" required maxLength={25} autoComplete="tel" placeholder="300 123 4567" defaultValue={profile?.phone} /></label>
           {delivery === "domicilio" && (
-            <label>Dirección<input name="address" required maxLength={200} autoComplete="street-address" /></label>
+            <label>Dirección<input name="address" required maxLength={200} autoComplete="street-address" defaultValue={profile?.address} /></label>
           )}
           <label>Notas (opcional)<textarea name="notes" maxLength={300} rows={2} placeholder="Sin cebolla, timbre dañado…" /></label>
           {!soldOut && <ErrorText error={send.error} />}
