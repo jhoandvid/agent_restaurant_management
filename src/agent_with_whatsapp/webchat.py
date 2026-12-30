@@ -13,7 +13,7 @@ from .agents import Agent, Reply, Turn, load_agent
 from .agents.base import WEB
 from .agents.guided import GuidedAgent
 from .config import Settings
-from .conversation.cases import is_attended, open_case
+from .conversation.cases import bot_history, count_message, is_attended, open_case
 from .evolution import IncomingMessage
 from .handlers import Context
 from .shop import OrderDesk, OrderTracking, Product
@@ -50,7 +50,8 @@ class ChatOut(BaseModel):
     order: OrderTracking | None
     profile: Profile
     menu_pdf: str | None = None
-    attended: bool = False  # lo atiende una persona: el bot no responde
+    attended: bool = False  # lo atiende una persona o está en pausa: el bot no responde
+    paused: bool = False  # en pausa por saturación (ver conversation/spam.py)
 
 
 class ChatMessage(BaseModel):
@@ -63,6 +64,7 @@ class ChatHistory(BaseModel):
     messages: list[ChatMessage] = []
     profile: Profile = Profile()
     attended: bool = False
+    paused: bool = False
 
 
 class WebChat:
@@ -116,6 +118,7 @@ async def history(request: Request) -> ChatHistory:
     return ChatHistory(
         messages=[ChatMessage(role=i.role, text=i.content, at=i.created_at) for i in items],
         profile=Profile(**desk.profile()), attended=await is_attended(request.app.state.ctx, WEB, key),
+        paused=await request.app.state.ctx.spam.paused(WEB, key),
     )
 
 
@@ -126,6 +129,7 @@ async def send(body: ChatIn, request: Request, response: Response) -> ChatOut:
         raise HTTPException(status_code=404, detail="El chat no está disponible.")
     ctx: Context = request.app.state.ctx
     key = ensure_visitor(request, response)
+    await count_message(ctx, WEB, key)  # antes del límite: los mensajes rechazados también saturan
     if await _count(ctx, f"web:rate:{key}:{int(time.time()) // RATE_WINDOW}", RATE_WINDOW) > RATE_LIMIT:
         raise HTTPException(status_code=429, detail="Vas muy rápido. Espera unos minutos y sigue.")
     # Un mensaje a la vez por sesión: dos a la par podrían duplicar el pedido
@@ -152,10 +156,10 @@ async def _answer(chat: WebChat, ctx: Context, shop: Any, key: str, body: ChatIn
         await ctx.store.add(WEB, key, "user", body.text)
         return ChatOut(
             text="", products=[], options=[], cart=desk.memory.cart, order=None, profile=Profile(**desk.profile()),
-            attended=True,
+            attended=True, paused=await ctx.spam.paused(WEB, key),
         )
     msg = IncomingMessage.from_web(WEB, key, body.text)
-    past = await ctx.store.history(WEB, key, ctx.settings.agent_history_limit)
+    past = await bot_history(ctx, WEB, key)
     turn = Turn(
         instance=WEB, chat_id=key, number="", contact_name=None, messages=[msg], history=past, desk=desk,
         orders=await desk.orders(3),
@@ -167,15 +171,18 @@ async def _answer(chat: WebChat, ctx: Context, shop: Any, key: str, body: ChatIn
         await ctx.store.set_contact(WEB, key, desk.memory.phone, desk.memory.name)
         await ctx.store.add(WEB, key, "user", body.text)
         await ctx.store.add(WEB, key, "assistant", text)
+        if desk.off_topic:
+            await ctx.spam.off_topic(WEB, key)
     except Exception:  # el pedido ya pudo quedar hecho: no perder la respuesta
         log.exception("No se pudo guardar el historial del chat web")
     if reply.handoff:
         await open_case(ctx, WEB, key, reply.case_kind, reply.handoff_reason or body.text, reply.order_number)
     linked = desk.placed or desk.shown
+    paused = await ctx.spam.paused(WEB, key)
     return ChatOut(
         text=text, products=desk.products, options=desk.options, cart=desk.memory.cart,
         order=OrderTracking(**linked.model_dump()) if linked else None, profile=Profile(**desk.profile()),
-        attended=reply.handoff, menu_pdf=MENU_PDF_URL if desk.send_menu and MENU_PDF.is_file() else None,
+        attended=reply.handoff or paused, paused=paused, menu_pdf=MENU_PDF_URL if desk.send_menu and MENU_PDF.is_file() else None,
     )
 
 

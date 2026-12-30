@@ -3,7 +3,7 @@ import { ArrowLeft, Check, Hand, Send } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { admin } from "../api";
 import { ErrorText, StatusBadge } from "../components/ui";
-import { CASE_LABEL, contactName, money, readable, when } from "../format";
+import { CASE_LABEL, PAUSE_LABEL, contactName, money, readable, times, when } from "../format";
 import type { ConversationDetail, Order, OrderStatus } from "../types";
 import { StateBadge } from "./ConversationsPage";
 import { OrderDrawer } from "./OrderDrawer";
@@ -58,9 +58,10 @@ export function ConversationView({ instance, chatId, onClose }: { instance: stri
           <p className="muted">{c.web ? "Chat web" : "WhatsApp"}{c.phone && ` · ${c.phone}`}{c.web && c.phone && " (sin verificar)"}</p>
         </div>
         <StateBadge conversation={c} />
-        {c.state === "normal" ? (
+        {(c.state === "normal" || c.state === "saturated") && (
           <button type="button" className="button small" disabled={act.isPending} onClick={() => act.mutate("take")}><Hand size={16} /> Tomar chat</button>
-        ) : (
+        )}
+        {c.state !== "normal" && (
           <button type="button" className="button small" disabled={act.isPending} onClick={() => act.mutate("resolve")}>
             <Check size={16} /> {c.case ? "Marcar resuelto" : "Devolver al bot"}
           </button>
@@ -69,6 +70,11 @@ export function ConversationView({ instance, chatId, onClose }: { instance: stri
       {c.case && (
         <p className="case-note">
           <strong>{CASE_LABEL[c.case.kind]}{c.case.order_number ? ` · Pedido #${c.case.order_number}` : ""}:</strong> {c.case.reason}
+        </p>
+      )}
+      {c.pause && c.state === "saturated" && (
+        <p className="case-note">
+          <strong>{PAUSE_LABEL[c.pause.reason]} ({times(c.pause.level)}):</strong> el bot no lee ni responde hasta el {when(c.pause.until)}. Si tomas el chat, lo atiendes tú.
         </p>
       )}
       {orders.length > 0 && (

@@ -34,6 +34,7 @@ export interface ChatHistory {
   messages: { role: Role; text: string; at?: string | null }[];
   profile: Profile;
   attended: boolean;
+  paused: boolean;
 }
 
 export interface ChatReply {
@@ -45,6 +46,7 @@ export interface ChatReply {
   profile: Profile;
   menu_pdf: string | null;
   attended: boolean;
+  paused: boolean;
 }
 
 export interface Order extends OrderTracking {
@@ -87,8 +89,8 @@ export interface Summary {
 }
 
 export type CaseKind = "cancelacion" | "cambio" | "reclamo" | "humano";
-/** attention = rojo; in_progress = el equipo ya contestó; taken = lo lleva el equipo sin caso; normal = el bot. */
-export type ConversationState = "attention" | "in_progress" | "taken" | "normal";
+/** attention = rojo; in_progress = el equipo ya contestó; taken = lo lleva el equipo sin caso; saturated = bot en pausa; normal = el bot. */
+export type ConversationState = "attention" | "in_progress" | "taken" | "saturated" | "normal";
 
 export interface Conversation {
   instance: string;
@@ -102,6 +104,8 @@ export interface Conversation {
   state: ConversationState;
   waiting_since: string | null;
   case: { kind: CaseKind; reason: string; order_number: number | null; created_at: string } | null;
+  /** Última pausa por saturación en 24 h; puede haber terminado. */
+  pause: { level: number; reason: "flood" | "off_topic"; until: string } | null;
 }
 
 export interface ConversationPage {

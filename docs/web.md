@@ -120,6 +120,22 @@ El bot abre un **caso** cuando hace falta una persona, y deja de responder en es
 - El cliente solo puede cambiar pedidos hechos en su mismo navegador: con el enlace se ven, pero no se tocan.
 - Las palabras que cuentan como reclamo están en `agents/guided.py` (`case_reply`).
 
+### Clientes que saturan al bot
+
+El cliente no queda bloqueado: el bot deja de leerlo y de responderle, y el chat aparece como **Saturando** en el panel para
+que lo atienda el equipo. En WhatsApp no se le avisa; en la web ve que el chat está en pausa.
+
+| Motivo | Límite | Variable |
+|---|---|---|
+| Muchos mensajes seguidos | Más de 12 en 60 s | `SPAM_MAX_MESSAGES`, `SPAM_WINDOW_SECONDS` |
+| Insiste en temas ajenos al restaurante (solo `claude` y `personal`) | 3 en una hora | `SPAM_MAX_OFF_TOPIC` |
+
+- La primera pausa dura 5 minutos (`SPAM_PAUSE_MINUTES`) y cada reincidencia suma 5 más: 10, 15… hasta 60. Si sigue
+  enviando mensajes durante la pausa, pasa a la siguiente. El nivel se olvida tras 24 h sin pausas nuevas.
+- Al terminar la pausa el bot vuelve solo, sin leer lo escrito hasta entonces. Si alguien del equipo responde o toca **Tomar
+  chat**, queda en control manual. **Devolver al bot** quita la pausa y reinicia el nivel.
+- No aplica a grupos ni a chats que ya atiende una persona.
+
 ## Clientes
 
 La tabla `customers` se llena sola. Cada cliente se identifica por su teléfono, siempre con código de país

@@ -225,6 +225,7 @@ textarea { resize: vertical; }
 .sidebar .count.alert { background: #d92d20; color: #fff; }
 .badge.attention { display: inline-flex; align-items: center; gap: 5px; background: var(--danger); color: #fff; }
 .badge.in_progress { background: #ffe39a; color: #4f3900; }
+.badge.saturated { display: inline-flex; align-items: center; gap: 5px; background: #ffd9c4; color: #7a2c08; }
 .badge.taken { background: #d3e6fb; color: #114577; }
 .inbox { display: grid; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr); gap: 20px; align-items: start; margin-top: 20px; }
 .inbox-list { display: grid; gap: 12px; min-width: 0; }
@@ -236,6 +237,7 @@ textarea { resize: vertical; }
 .chat-row[aria-current] { background: var(--wash); }
 .chat-row.attention { border-left-color: var(--danger); background: #fdefed; }
 .chat-row.attention:hover, .chat-row.attention[aria-current] { background: #fbdfdb; }
+.chat-row.saturated { border-left-color: #d9622b; }
 .chat-row.in_progress { border-left-color: var(--accent); }
 .chat-row:focus-visible { outline-offset: -3px; }
 .chat-row-head { display: flex; justify-content: space-between; gap: 10px; overflow-wrap: anywhere; }

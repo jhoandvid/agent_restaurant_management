@@ -93,6 +93,7 @@ function Chat({ cart, count, total, change, replaceCart, onClose }: Props & { on
         messages: [...(old?.messages ?? []), { role: "user", text: message }, ...(reply.text ? [{ role: "assistant" as const, text: reply.text }] : [])],
         profile: reply.profile,
         attended: reply.attended,
+        paused: reply.paused,
       }));
     },
     onError: (_, message) => {
@@ -166,7 +167,7 @@ function Chat({ cart, count, total, change, replaceCart, onClose }: Props & { on
           </div>
         ))}
         {send.isPending && <p className="bubble typing" aria-label="Escribiendo"><span /><span /><span /></p>}
-        {attended && <p className="attended" role="status">Te está atendiendo una persona del equipo. Su respuesta aparecerá aquí.</p>}
+        {attended && <p className="attended" role="status">{session.data?.paused ? "El chat está en pausa por unos minutos. Puedes seguir pidiendo desde la carta." : "Te está atendiendo una persona del equipo. Su respuesta aparecerá aquí."}</p>}
         <ErrorText error={send.error ?? forget.error ?? session.error} />
         <div ref={end} />
       </div>

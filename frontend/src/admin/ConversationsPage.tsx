@@ -4,20 +4,20 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { admin } from "../api";
 import { ErrorText, Pager } from "../components/ui";
-import { CASE_LABEL, STATE_LABEL, contactName, readable, waiting } from "../format";
+import { CASE_LABEL, STATE_LABEL, contactName, readable, times, waiting } from "../format";
 import type { Conversation, ConversationPage, ConversationState } from "../types";
 import { PageTitle } from "./AdminLayout";
 import { ConversationView } from "./ConversationView";
 
 const PAGE_SIZE = 30;
-const FILTERS: ConversationState[] = ["attention", "in_progress", "taken", "normal"];
+const FILTERS: ConversationState[] = ["attention", "in_progress", "saturated", "taken", "normal"];
 const AUTHOR = { user: "", assistant: "Bot: ", human: "Equipo: " };
 
 export function StateBadge({ conversation: c }: { conversation: Conversation }) {
   if (c.state === "normal") return null;
   return (
     <span className={`badge ${c.state}`}>
-      {c.state === "attention" && <CircleAlert size={14} aria-hidden />}
+      {(c.state === "attention" || c.state === "saturated") && <CircleAlert size={14} aria-hidden />}
       {STATE_LABEL[c.state]}
     </span>
   );
@@ -70,7 +70,7 @@ export function ConversationsPage() {
           </div>
           <div className="chips" role="group" aria-label="Estado">
             <button type="button" aria-pressed={!state} onClick={() => set({ estado: "" })}>Todas <span>{all}</span></button>
-            {FILTERS.slice(0, 2).map((s) => (
+            {FILTERS.slice(0, 3).map((s) => (
               <button key={s} type="button" aria-pressed={state === s} onClick={() => set({ estado: s })}>{STATE_LABEL[s]} <span>{data?.counts[s] ?? 0}</span></button>
             ))}
           </div>
@@ -95,10 +95,11 @@ export function ConversationsPage() {
                       <strong>{contactName(c)}</strong>
                       <small className="muted">{c.web ? "Web" : "WhatsApp"}</small>
                     </span>
-                    {c.state !== "normal" && (
+                    {(c.state !== "normal" || c.pause) && (
                       <span className="chat-row-tags">
                         <StateBadge conversation={c} />
                         {c.case && <span className="case-kind">{CASE_LABEL[c.case.kind]}{c.case.order_number ? ` · #${c.case.order_number}` : ""}</span>}
+                        {c.pause && <span className="case-kind">{c.state === "saturated" ? `Pausa ${c.pause.level}` : `Saturó ${times(c.pause.level)}`}</span>}
                       </span>
                     )}
                     <span className="chat-row-text">{c.last_role ? AUTHOR[c.last_role] + readable(c.last_text) : c.case?.reason}</span>

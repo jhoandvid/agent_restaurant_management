@@ -19,7 +19,7 @@ from redis.asyncio import Redis
 from . import pipeline
 from .agents import Agent
 from .config import Settings
-from .conversation import Handoff, MessageBuffer, Store
+from .conversation import Handoff, MessageBuffer, SpamGuard, Store
 from .evolution import EvolutionClient, IncomingMessage, WebhookEvent
 from .integrations.chatwoot import ChatwootClient
 from .shop import ShopStore, extract_customer
@@ -35,6 +35,7 @@ class Context:
     store: Store
     handoff: Handoff
     buffer: MessageBuffer
+    spam: SpamGuard
     shop: ShopStore
     agent: Agent | None = None
     chatwoot: ChatwootClient | None = None

@@ -83,6 +83,7 @@ class OrderDesk:
         self.placed: Order | None = None
         self.shown: Order | None = None  # pedido para enlazar en la web
         self.send_menu = False  # el cliente quiere la carta: va en PDF
+        self.off_topic = False  # el agente marcó el mensaje como ajeno al restaurante (ver conversation/spam.py)
         self.show_total = False  # el agente pidió mostrar el desglose: lo añade with_total
 
     @classmethod

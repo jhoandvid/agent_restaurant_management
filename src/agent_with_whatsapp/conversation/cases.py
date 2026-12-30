@@ -10,13 +10,14 @@ from typing import TYPE_CHECKING, Literal, get_args
 
 from pydantic import BaseModel
 
-from ..agents.base import CaseKind, Role
+from ..agents.base import CaseKind, HistoryItem, Role
 
 if TYPE_CHECKING:
     from ..handlers import Context
 
 # attention = rojo; in_progress = el equipo ya contestó; taken = lo lleva el equipo sin caso; normal = lo atiende el bot
-State = Literal["attention", "in_progress", "taken", "normal"]
+# saturated = el bot está en pausa porque el cliente lo satura (ver spam.py)
+State = Literal["attention", "in_progress", "taken", "saturated", "normal"]
 KINDS = get_args(CaseKind)
 
 
@@ -51,15 +52,34 @@ class Chat:
             return self.case.created_at
         return self.user_at if self.user_at and self.user_at > self.human_at else None
 
-    def state(self, silent: bool) -> State:
+    def state(self, silent: bool, paused: bool = False) -> State:
         if self.case:
             return "attention" if self.waiting_since else "in_progress"
-        return "taken" if silent else "normal"
+        if silent:
+            return "taken"
+        return "saturated" if paused else "normal"
 
 
 async def is_attended(ctx: "Context", instance: str, chat_id: str) -> bool:
-    """Lo atiende una persona: el bot no responde."""
+    """El bot no responde: lo atiende una persona o está en pausa por saturación."""
+    return await _with_team(ctx, instance, chat_id) or await ctx.spam.paused(instance, chat_id)
+
+
+async def _with_team(ctx: "Context", instance: str, chat_id: str) -> bool:
     return await ctx.handoff.is_active(instance, chat_id) or await ctx.store.case(instance, chat_id) is not None
+
+
+async def count_message(ctx: "Context", instance: str, chat_id: str) -> None:
+    """Cuenta para la pausa por saturación. Con una persona atendiendo el bot no gasta nada, así que no cuenta."""
+    if not await _with_team(ctx, instance, chat_id):
+        await ctx.spam.message(instance, chat_id)
+
+
+async def bot_history(ctx: "Context", instance: str, chat_id: str) -> list[HistoryItem]:
+    """Lo que recuerda el agente. Lo escrito hasta el final de la última pausa no se lee; el carrito sí se conserva."""
+    items = await ctx.store.history(instance, chat_id, ctx.settings.agent_history_limit)
+    pause = await ctx.spam.get(instance, chat_id)
+    return [i for i in items if i.created_at is None or i.created_at > pause.until] if pause else items
 
 
 async def open_case(
@@ -73,4 +93,5 @@ async def open_case(
 async def release(ctx: "Context", instance: str, chat_id: str) -> bool:
     """Cierra el caso, si hay, y el bot vuelve a atender."""
     resolved = await ctx.store.resolve_case(chat_id, instance)
-    return await ctx.handoff.release(instance, chat_id) or resolved
+    unpaused = await ctx.spam.clear(instance, chat_id)
+    return await ctx.handoff.release(instance, chat_id) or resolved or unpaused

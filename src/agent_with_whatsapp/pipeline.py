@@ -13,7 +13,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from .agents.base import Reply, Turn, render_message
-from .conversation.cases import is_attended, open_case
+from .conversation.cases import bot_history, count_message, is_attended, open_case
 from .evolution.client import EvolutionError
 from .evolution.schemas import IncomingMessage
 from .shop import CustomerData, OrderDesk, OrderFilter
@@ -47,8 +47,10 @@ async def on_incoming(msg: IncomingMessage, ctx: "Context") -> None:
     if s.allowed_numbers and msg.number not in s.allowed_numbers:
         return
     await _save_contact(msg, ctx)
+    if ctx.agent is not None and not msg.is_group:  # en un grupo escriben muchos: no es saturar
+        await count_message(ctx, msg.instance, msg.remote_jid)
     if ctx.agent is None or await is_attended(ctx, msg.instance, msg.remote_jid):
-        # Lo atiende un humano: solo guardamos el historial
+        # Lo atiende un humano o está en pausa: solo guardamos el historial
         await ctx.store.add(msg.instance, msg.remote_jid, "user", render_message(msg), msg.message_id)
         return
     await ctx.buffer.push(msg)
@@ -86,7 +88,7 @@ async def process_batch(key: str, msgs: list[IncomingMessage], ctx: "Context") -
             return
 
         last = msgs[-1]
-        history = await ctx.store.history(instance, chat_id, ctx.settings.agent_history_limit)
+        history = await bot_history(ctx, instance, chat_id)
         turn = Turn(
             instance=instance, chat_id=chat_id, number=last.number,
             contact_name=last.push_name, messages=msgs, history=history,
@@ -121,6 +123,8 @@ async def process_batch(key: str, msgs: list[IncomingMessage], ctx: "Context") -
         await _store_user(msgs, ctx)
         if sent_text:
             await ctx.store.add(instance, chat_id, "assistant", sent_text, sent_id)
+        if turn.desk.off_topic and not last.is_group:
+            await ctx.spam.off_topic(instance, chat_id)
     except Exception:
         log.exception("No se pudo guardar el historial de %s", key)
     await ctx.buffer.done(key)

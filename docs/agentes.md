@@ -140,6 +140,7 @@ docker compose exec postgres psql -U evolution -d agent \
 1. El agente devuelve `handoff=True` (o Claude usa `transfer_to_human`).
 2. **Un asesor responde** desde Chatwoot o desde el teléfono vinculado. Se detecta automáticamente: todo
    mensaje enviado desde tu número que no envió el bot cuenta como humano.
+3. **El cliente lo satura** (muchos mensajes seguidos o temas ajenos): pausa de 5, 10, 15… minutos. Ver [web.md](web.md#clientes-que-saturan-al-bot).
 
 **El bot vuelve a responder cuando:**
 1. Se **resuelve** la conversación en Chatwoot (la app registra sola el webhook necesario al arrancar).

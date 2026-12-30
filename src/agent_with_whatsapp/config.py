@@ -65,6 +65,14 @@ class Settings(BaseSettings):
     handoff_message: str = "Te comunico con un asesor. En breve te responde 🙌"
     chatwoot_handoff_label: str = "humano"
 
+    # ---------------- Saturación del bot ----------------
+    # Más de N mensajes en la ventana, o N fuera de tema en una hora, ponen al bot en pausa en ese chat. 0 = desactivado
+    spam_max_messages: int = Field(default=12, ge=0)
+    spam_window_seconds: int = Field(default=60, ge=1)
+    spam_max_off_topic: int = Field(default=3, ge=0)
+    # Primera pausa; cada reincidencia suma otro tanto (5, 10, 15…), hasta 60 minutos
+    spam_pause_minutes: int = Field(default=5, ge=1)
+
     # ---------------- Chatwoot ----------------
     chatwoot_url_internal: str = "http://chatwoot:3000"
     chatwoot_account_id: str = ""

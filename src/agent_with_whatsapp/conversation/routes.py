@@ -13,6 +13,7 @@ from ..agents.base import WEB, Role
 from ..evolution.client import EvolutionError
 from ..shop import Customer, Order, OrderDesk, OrderFilter
 from .cases import Case, Chat, State, release
+from .spam import Pause
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +33,7 @@ class ConversationOut(BaseModel):
     state: State
     waiting_since: datetime | None
     case: Case | None
+    pause: Pause | None  # la última en 24 h, aunque ya haya terminado
 
 
 class ConversationPage(BaseModel):
@@ -55,7 +57,7 @@ class ConversationDetail(BaseModel):
 
 
 class Filters(BaseModel):
-    state: Literal["", "attention", "in_progress", "taken", "normal"] = ""
+    state: Literal["", "attention", "in_progress", "taken", "saturated", "normal"] = ""
     q: str = Field(default="", max_length=80)
     limit: int = Field(default=30, ge=1, le=100)
     offset: int = Field(default=0, ge=0, le=10_000_000)
@@ -72,11 +74,11 @@ def _phone(chat: Chat) -> str:
     return chat.phone or (number if server == "s.whatsapp.net" and number.isdecimal() else "")
 
 
-def _out(chat: Chat, silent: bool) -> ConversationOut:
+def _out(chat: Chat, silent: bool, pause: Pause | None) -> ConversationOut:
     return ConversationOut(
         instance=chat.instance, chat_id=chat.chat_id, web=chat.instance == WEB, name=chat.name, phone=_phone(chat),
-        last_role=chat.last_role, last_text=chat.last_text, last_at=chat.last_at, state=chat.state(silent),
-        waiting_since=chat.waiting_since, case=chat.case,
+        last_role=chat.last_role, last_text=chat.last_text, last_at=chat.last_at, state=chat.state(silent, bool(pause and pause.active)),
+        waiting_since=chat.waiting_since, case=chat.case, pause=pause,
     )
 
 
@@ -88,15 +90,25 @@ def _matches(c: ConversationOut, q: str) -> bool:
 
 
 def _order(c: ConversationOut) -> tuple[int, float]:
-    """Rojos primero (el que más espera arriba); luego en atención; el resto, por actividad."""
+    """Rojos primero (el que más espera arriba); luego en atención y saturando; el resto, por actividad."""
     if c.waiting_since:
         return 0, c.waiting_since.timestamp()
-    return (1 if c.state == "in_progress" else 2), -(c.last_at or _FIRST).timestamp()
+    return (1 if c.state in ("in_progress", "saturated") else 2), -(c.last_at or _FIRST).timestamp()
 
 
 async def attention_count(request: Request) -> int:
+    """Quienes esperan respuesta del equipo y quienes están saturando al bot sin que nadie los haya tomado."""
     ctx = getattr(request.app.state, "ctx", None)
-    return sum(c.waiting_since is not None for c in await ctx.store.chats(only_open=True)) if ctx else 0
+    if ctx is None:
+        return 0
+    cases = await ctx.store.chats(only_open=True)
+    with_team = {(c.instance, c.chat_id) for c in cases} | await _silent(ctx)
+    saturated = sum(pause.active and key not in with_team for key, pause in (await ctx.spam.all()).items())
+    return saturated + sum(c.waiting_since is not None for c in cases)
+
+
+async def _silent(ctx: Any) -> set[tuple[str, str]]:
+    return {(h["instance"], h["chat_id"]) for h in await ctx.handoff.list_active()}
 
 
 def create_inbox_router(require_api_key: Callable[..., None]) -> APIRouter:
@@ -107,7 +119,7 @@ def create_inbox_router(require_api_key: Callable[..., None]) -> APIRouter:
         chat = await ctx.store.chat(instance, chat_id)
         if chat is None:
             raise HTTPException(status_code=404, detail="No existe esta conversación")
-        return _out(chat, await ctx.handoff.is_active(instance, chat_id))
+        return _out(chat, await ctx.handoff.is_active(instance, chat_id), await ctx.spam.get(instance, chat_id))
 
     async def reachable(request: Request, c: ConversationOut) -> bool:
         return not c.web or await request.app.state.shop.chat_state(c.chat_id) is not None
@@ -115,8 +127,8 @@ def create_inbox_router(require_api_key: Callable[..., None]) -> APIRouter:
     @router.get("")
     async def list_conversations(request: Request, filters: Annotated[Filters, Query()]) -> ConversationPage:
         ctx = request.app.state.ctx
-        silent = {(h["instance"], h["chat_id"]) for h in await ctx.handoff.list_active()}
-        found = [_out(c, (c.instance, c.chat_id) in silent) for c in await ctx.store.chats()]
+        silent, pauses = await _silent(ctx), await ctx.spam.all()
+        found = [_out(c, (c.instance, c.chat_id) in silent, pauses.get((c.instance, c.chat_id))) for c in await ctx.store.chats()]
         found = [c for c in found if _matches(c, filters.q)]
         counts: dict[State, int] = {}
         for c in found:

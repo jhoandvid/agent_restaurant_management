@@ -21,7 +21,7 @@ import fakeredis  # noqa: E402
 import pytest  # noqa: E402
 
 from agent_with_whatsapp.config import Settings  # noqa: E402
-from agent_with_whatsapp.conversation import Handoff, MemoryStore, MessageBuffer  # noqa: E402
+from agent_with_whatsapp.conversation import Handoff, MemoryStore, MessageBuffer, SpamGuard  # noqa: E402
 from agent_with_whatsapp.evolution import WebhookEvent  # noqa: E402
 from agent_with_whatsapp.handlers import Context  # noqa: E402
 from agent_with_whatsapp.shop import MemoryShop  # noqa: E402
@@ -69,6 +69,7 @@ def ctx(redis, settings):
         store=MemoryStore(),
         shop=MemoryShop(),
         handoff=Handoff(redis, 3600),
+        spam=SpamGuard(redis, 0, 60, 3, 5),  # sin límite de mensajes: las pruebas escriben muy rápido
         buffer=MessageBuffer(redis, settings.agent_debounce_seconds, max_retries=2),
     )
 

@@ -59,8 +59,11 @@ export const STATE_LABEL: Record<ConversationState, string> = {
   attention: "Requiere atención",
   in_progress: "En atención",
   taken: "Lo lleva el equipo",
+  saturated: "Saturando",
   normal: "Con el bot",
 };
+export const PAUSE_LABEL = { flood: "Demasiados mensajes seguidos", off_topic: "Insiste en temas ajenos al restaurante" };
+export const times = (n: number) => `${n} ${n === 1 ? "vez" : "veces"}`;
 export const contactName = (c: Conversation) => c.name || c.phone || (c.web ? "Cliente de la web" : "Cliente de WhatsApp");
 
 const ATTACHMENT: Record<string, string> = {

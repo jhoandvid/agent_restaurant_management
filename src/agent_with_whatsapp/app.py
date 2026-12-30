@@ -15,7 +15,7 @@ from . import handlers, pipeline, webchat
 from .agents import load_agent
 from .conversation.cases import release
 from .conversation.routes import create_inbox_router
-from .conversation import Handoff, MemoryStore, MessageBuffer, PostgresStore, Store
+from .conversation import Handoff, MemoryStore, MessageBuffer, PostgresStore, SpamGuard, Store
 from .integrations.chatwoot import ChatwootClient, chat_ids_from_chatwoot
 from .config import get_settings
 from .evolution import EvolutionClient, EvolutionError, WebhookEvent
@@ -75,6 +75,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings=settings,
         store=store,
         handoff=Handoff(redis, int(settings.handoff_ttl_hours * 3600)),
+        spam=SpamGuard(
+            redis, settings.spam_max_messages, settings.spam_window_seconds, settings.spam_max_off_topic,
+            settings.spam_pause_minutes,
+        ),
         buffer=MessageBuffer(redis, settings.agent_debounce_seconds, settings.agent_max_retries),
         agent=agent,
         chatwoot=chatwoot,
@@ -209,6 +213,7 @@ async def chatwoot_webhook(request: Request, token: str = Query(default="")) -> 
     released = 0
     if payload.get("event") == "conversation_status_changed" and payload.get("status") == "resolved":
         for chat_id in chat_ids_from_chatwoot(payload):
+            await _ctx(request).spam.clear_chat(chat_id)
             resolved = await _ctx(request).store.resolve_case(chat_id)
             released += await _ctx(request).handoff.release_chat(chat_id) or int(resolved)
         if released:
