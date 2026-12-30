@@ -12,6 +12,8 @@ La sirve la misma app (puerto 7400): Docker la compila solo, así que basta con 
 | `/panel/conversaciones` | Administración | Chats de WhatsApp y de la web, con los que requieren atención en rojo; responder y resolver |
 | `/panel/clientes` | Administración | Clientes: nombre, teléfono, dirección e historial de pedidos |
 | `/panel/productos` | Administración | Crear, editar, marcar agotado y eliminar productos con foto y receta |
+| `/panel/evaluar` | Administración | Probar al bot con clientes simulados y ver qué opina un juez (ver [Evaluar al bot](#evaluar-al-bot)) |
+| `/panel/configuracion` | Administración | Encender o apagar el bot |
 | `/panel/inventario` | Administración | Oculto por ahora (ver [Inventario](#inventario)). Materia prima: existencias, compras, pérdidas, conteos y qué falta comprar |
 
 `/panel` pide la clave `APP_API_KEY` del `.env`. Se guarda solo en esa pestaña del navegador.
@@ -27,6 +29,23 @@ El origen y la licencia de cada foto están en `carta/creditos-fotos.md`.
 
 **Carta en PDF.** Si el cliente pide el menú, WhatsApp le envía `frontend/public/static/carta.pdf` y el chat web le muestra
 el enlace. Es un archivo fijo: si cambias precios en el panel, reemplázalo y ejecuta `make restart-app`.
+
+## Encender o apagar el bot
+
+En `/panel/configuracion`. Vale para WhatsApp y el chat web, y se conserva al reiniciar. Apagado, los mensajes entran igual
+y quien espera respuesta sale en rojo en `/panel/conversaciones` hasta que alguien conteste o lo marque resuelto. Los
+comprobantes que lleguen por WhatsApp tampoco se leen solos. Al encenderlo, el bot contesta cuando el cliente vuelva a
+escribir. Si hay `AGENT_ALLOWED_NUMBERS`, solo entran los mensajes de esos números, también con el bot apagado.
+
+## Evaluar al bot
+
+En `/panel/evaluar`, el botón **Probar el bot** pone a clientes simulados a conversar con el agente real de WhatsApp o de la web.
+Un juez califica de 1 a 5 si resolvió, si los datos son correctos, el tono, la agilidad y los límites. Aprueba con promedio
+de 4 o más y nada por debajo de 3. Corre en una tienda en memoria con tu carta: no envía mensajes ni crea pedidos.
+
+- El cliente y el juez son Claude: necesitan `ANTHROPIC_API_KEY`, o `CLAUDE_CODE_OAUTH_TOKEN` abriendo el panel en `localhost`.
+- Los clientes están en `src/agent_with_whatsapp/evals/scenarios.py`.
+- Se guardan en Redis las últimas 20 evaluaciones, durante 30 días.
 
 ## Desarrollo
 
@@ -54,6 +73,8 @@ make web       # compila; solo hace falta si corres la app fuera de docker
 | GET | `/api/admin/conversations` | Conversaciones, primero las que más esperan. Filtros: `state`, `q`, `limit`, `offset` |
 | GET | `/api/admin/conversations/{instance}/{chat_id}` | Mensajes, caso y pedidos |
 | POST | `/api/admin/conversations/{instance}/{chat_id}/messages` | Responder al cliente: `{"text": "…"}`. También `/take` (callar al bot) y `/resolve` |
+| GET / PUT | `/api/admin/bot-settings` | Ver / cambiar el interruptor del bot: `{"enabled": false}` |
+| GET / POST | `/api/admin/evals` | Clientes, canales e historial / empezar: `{"channel": "whatsapp", "scenarios": ["kevin"]}`. También `/{id}` y `POST /stop` |
 | GET | `/api/admin/orders` | Pedidos, del más reciente al más antiguo. Filtros: `status` (repetible), `q`, `phone` (exacto), `since`, `limit` (máx. 100), `offset` |
 | GET | `/api/admin/summary?since=2026-01-01T00:00:00Z` | Pedidos activos y ventas desde una fecha (sin cancelados) |
 | PATCH | `/api/admin/orders/{id}` | Cambiar estado: `{"status": "preparando"}` |

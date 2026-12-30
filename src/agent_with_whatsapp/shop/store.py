@@ -12,7 +12,7 @@ import asyncpg
 
 from .inventory import Inventory, MemoryInventory, PostgresInventory
 from .models import (
-    Customer, CustomerData, CustomerFilter, CustomerPage, Order, OrderFilter, OrderIn, OrderLine, OrderLineIn, OrderPage, OrderStatus,
+    BotSettings, Customer, CustomerData, CustomerFilter, CustomerPage, Order, OrderFilter, OrderIn, OrderLine, OrderLineIn, OrderPage, OrderStatus,
     PaymentState,
     Product, ProductIn, Summary, order_total,
 )
@@ -95,6 +95,8 @@ class ShopStore(Protocol):
     def inventory(self) -> Inventory: ...
     @property
     def payments(self) -> Payments: ...
+    async def bot_settings(self) -> BotSettings: ...
+    async def save_bot_settings(self, settings: BotSettings) -> None: ...
     async def products(self, only_available: bool = False) -> list[Product]: ...
     async def add_product(self, data: ProductIn) -> Product: ...
     async def update_product(self, product_id: int, changes: dict[str, Any]) -> Product | None: ...
@@ -219,6 +221,17 @@ class PostgresShop:
             await shop.inventory.create_tables(conn)
             await conn.execute(PAYMENTS_SCHEMA)
         return shop
+
+    async def bot_settings(self) -> BotSettings:
+        data = await self.pool.fetchval("SELECT data FROM shop_settings WHERE key = 'bot'")
+        return BotSettings.model_validate_json(data) if data else BotSettings()
+
+    async def save_bot_settings(self, settings: BotSettings) -> None:
+        await self.pool.execute(
+            "INSERT INTO shop_settings (key, data) VALUES ('bot', $1::jsonb) "
+            "ON CONFLICT (key) DO UPDATE SET data = excluded.data",
+            settings.model_dump_json(),
+        )
 
     async def _insert(self, conn: Any, data: ProductIn) -> Product:
         row = await conn.fetchrow(
@@ -406,17 +419,26 @@ class PostgresShop:
 
 
 class MemoryShop:
-    """Para pruebas o si no hay DATABASE_URL (se pierde al reiniciar)."""
+    """Para pruebas, para evaluar al bot o si no hay DATABASE_URL (se pierde al reiniciar)."""
 
-    def __init__(self) -> None:
-        self._products = {i: Product(id=i, **p.model_dump()) for i, p in enumerate(DEMO_PRODUCTS, start=1)}
+    def __init__(self, products: Iterable[Product] | None = None) -> None:
+        if products is None:
+            products = [Product(id=i, **p.model_dump()) for i, p in enumerate(DEMO_PRODUCTS, start=1)]
+        self._products = {p.id: p for p in products}
+        self._bot = BotSettings()
         self.inventory = MemoryInventory(self._products)
-        self._next_id = len(self._products) + 1
+        self._next_id = max(self._products, default=0) + 1
         self._images: dict[int, tuple[str, bytes]] = {}
         self._orders: dict[str, Order] = {}
         self.payments = MemoryPayments(self._orders)
         self._customers: dict[str, dict[str, Any]] = {}
         self._chats: dict[str, dict[str, Any]] = {}
+
+    async def bot_settings(self) -> BotSettings:
+        return self._bot
+
+    async def save_bot_settings(self, settings: BotSettings) -> None:
+        self._bot = settings
 
     async def products(self, only_available: bool = False) -> list[Product]:
         return [p for p in self._products.values() if p.available or not only_available]

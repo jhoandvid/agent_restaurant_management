@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Banknote, Boxes, ClipboardList, ExternalLink, LogOut, MessagesSquare, Users, UtensilsCrossed } from "lucide-react";
+import { Banknote, Boxes, ClipboardList, ExternalLink, FlaskConical, LogOut, MessagesSquare, Settings, Users, UtensilsCrossed } from "lucide-react";
 import { type FormEvent } from "react";
-import { NavLink, Outlet } from "react-router";
+import { Link, NavLink, Outlet } from "react-router";
 import { ApiError, admin, api, setKey, useKey, useStoreName } from "../api";
 import { SHOW_INVENTORY } from "../features";
 import { ErrorText } from "../components/ui";
 import type { Summary } from "../types";
+import { useBot } from "./SettingsPage";
 
 const REFRESH_MS = 10_000;
 
@@ -63,6 +64,7 @@ function Shell() {
   const name = useStoreName();
   const queryClient = useQueryClient();
   const { data: summary } = useSummary();
+  const { data: bot } = useBot();
   const logout = () => {
     setKey(null);
     queryClient.removeQueries({ queryKey: ["admin"] });
@@ -90,13 +92,18 @@ function Shell() {
               {!!summary?.low_stock && <span className="count" title="Insumos por comprar">{summary.low_stock}</span>}
             </NavLink>
           )}
+          <NavLink to="/panel/evaluar"><FlaskConical size={20} /> Evaluar al bot</NavLink>
+          <NavLink to="/panel/configuracion"><Settings size={20} /> Configuración</NavLink>
         </nav>
         <div className="sidebar-foot">
           <a href="/" target="_blank" rel="noreferrer"><ExternalLink size={20} /> <span>Ver carta</span></a>
           <button type="button" onClick={logout}><LogOut size={20} /> <span>Salir</span></button>
         </div>
       </aside>
-      <main className="admin-main"><Outlet /></main>
+      <main className="admin-main">
+        {bot?.enabled === false && <Link className="bot-off" to="/panel/configuracion">El bot está apagado: todos los chats los atiende el equipo.</Link>}
+        <Outlet />
+      </main>
     </div>
   );
 }

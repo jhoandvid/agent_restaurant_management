@@ -7,12 +7,11 @@ persona. En cuanto alguien del equipo escribe, el bot vuelve a callar.
 import asyncio
 import logging
 import re
-import unicodedata
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from .agents.base import WEB, HistoryItem
-from .conversation.cases import is_attended
+from .conversation.cases import is_attended, is_closing
 from .evolution.schemas import IncomingMessage
 from .outbox import send
 
@@ -29,18 +28,6 @@ SORRY_CASE = (
     "Perdona la demora 🙏 El equipo todavía no ha podido escribirte, pero tu solicitud sigue abierta y la van a revisar. "
     "Mientras tanto, te ayudo yo con lo que necesites."
 )
-# Si lo último fue una despedida no hay nada que contestar
-_CLOSING = {
-    "gracias", "muchas", "mil", "ok", "okay", "vale", "listo", "dale", "bueno", "perfecto", "genial", "super", "entendido",
-    "de", "acuerdo", "muy", "amable", "chao", "adios", "feliz", "dia", "tarde", "noche", "buen", "buena",
-}
-
-
-def _is_closing(text: str) -> bool:
-    if re.fullmatch(r"\[\w+\]", text):  # un adjunto
-        return False
-    plain = "".join(c for c in unicodedata.normalize("NFD", text.lower()) if not unicodedata.combining(c))
-    return "?" not in text and set(re.findall(r"[a-z0-9]+", plain)) <= _CLOSING
 
 
 def apology(has_case: bool) -> str:
@@ -57,6 +44,8 @@ async def watch(ctx: "Context", web: "WebChat") -> None:
 
 
 async def sweep(ctx: "Context", web: "WebChat", now: datetime | None = None) -> None:
+    if not (await ctx.shop.bot_settings()).enabled:
+        return
     now = now or datetime.now(UTC)
     chats = {(h["instance"], h["chat_id"]) for h in await ctx.handoff.list_active()}
     chats |= {(c.instance, c.chat_id) for c in await ctx.store.chats(only_open=True)}
@@ -93,7 +82,7 @@ async def _resume(ctx: "Context", web: "WebChat", instance: str, chat_id: str, n
     # Con el caso se avisa una sola vez, aunque el cliente vuelva a pedir a una persona
     first_time = await ctx.handoff.resume(instance, chat_id, chat.case.created_at.isoformat() if chat.case else None)
     log.info("[%s] %s: nadie del equipo respondió, el bot retoma el chat", instance, chat_id)
-    if pending and all(_is_closing(p.content) for p in pending):
+    if pending and all(is_closing(p.content) for p in pending):
         return
     if not pending:
         if first_time:

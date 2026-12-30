@@ -194,6 +194,7 @@ async def _answer(chat: WebChat, ctx: Context, shop: Any, key: str, body: ChatIn
     desk.chat = (WEB, key)
     if await is_attended(ctx, WEB, key):
         await desk.commit()
+        await ctx.store.set_contact(WEB, key, desk.memory.phone, desk.memory.name)
         await ctx.store.add(WEB, key, "user", body.text)
         return ChatOut(
             text="", products=[], options=[], cart=desk.memory.cart, order=None, profile=Profile(**desk.profile()),

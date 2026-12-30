@@ -11,8 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..agents.base import WEB, Role
 from ..evolution.client import EvolutionError
-from ..shop import Customer, Order, OrderDesk, OrderFilter
-from .cases import Case, Chat, State, release
+from ..shop import BotSettings, Customer, Order, OrderDesk, OrderFilter
+from .cases import Case, Chat, State, manual_waiting, release, set_bot
 from .spam import Pause
 
 log = logging.getLogger(__name__)
@@ -64,6 +64,12 @@ class Filters(BaseModel):
     offset: int = Field(default=0, ge=0, le=10_000_000)
 
 
+class BotIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+
+
 class MessageIn(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
@@ -75,12 +81,16 @@ def _phone(chat: Chat) -> str:
     return chat.phone or (number if server == "s.whatsapp.net" and number.isdecimal() else "")
 
 
-def _out(chat: Chat, silent: bool, pause: Pause | None) -> ConversationOut:
-    return ConversationOut(
+def _out(chat: Chat, silent: bool, pause: Pause | None, manual: datetime | None = None) -> ConversationOut:
+    """`manual`: con el bot apagado, desde cuándo espera a que alguien del equipo le conteste."""
+    out = ConversationOut(
         instance=chat.instance, chat_id=chat.chat_id, web=chat.instance == WEB, name=chat.name, phone=_phone(chat),
         last_role=chat.last_role, last_text=chat.last_text, last_at=chat.last_at, state=chat.state(silent, bool(pause and pause.active)),
         waiting_since=chat.waiting_since, case=chat.case, pause=pause,
     )
+    if manual and out.waiting_since is None:
+        out.state, out.waiting_since = "attention", manual
+    return out
 
 
 def _matches(c: ConversationOut, q: str) -> bool:
@@ -102,6 +112,10 @@ async def attention_count(request: Request) -> int:
     ctx = getattr(request.app.state, "ctx", None)
     if ctx is None:
         return 0
+    if not (await ctx.shop.bot_settings()).enabled:
+        chats = await ctx.store.chats()
+        manual = await manual_waiting(ctx, chats)
+        return sum(c.waiting_since is not None or (c.instance, c.chat_id) in manual for c in chats)
     cases = await ctx.store.chats(only_open=True)
     with_team = {(c.instance, c.chat_id) for c in cases} | await _silent(ctx)
     saturated = sum(pause.active and key not in with_team for key, pause in (await ctx.spam.all()).items())
@@ -120,7 +134,8 @@ def create_inbox_router(require_api_key: Callable[..., None]) -> APIRouter:
         chat = await ctx.store.chat(instance, chat_id)
         if chat is None:
             raise HTTPException(status_code=404, detail="No existe esta conversación")
-        out = _out(chat, await ctx.handoff.is_active(instance, chat_id), await ctx.spam.get(instance, chat_id))
+        manual = (await manual_waiting(ctx, [chat])).get((instance, chat_id))
+        out = _out(chat, await ctx.handoff.is_active(instance, chat_id), await ctx.spam.get(instance, chat_id), manual)
         return await with_bot(ctx, out)
 
     async def with_bot(ctx: Any, c: ConversationOut) -> ConversationOut:
@@ -134,7 +149,9 @@ def create_inbox_router(require_api_key: Callable[..., None]) -> APIRouter:
     async def list_conversations(request: Request, filters: Annotated[Filters, Query()]) -> ConversationPage:
         ctx = request.app.state.ctx
         silent, pauses = await _silent(ctx), await ctx.spam.all()
-        found = [_out(c, (c.instance, c.chat_id) in silent, pauses.get((c.instance, c.chat_id))) for c in await ctx.store.chats()]
+        chats = await ctx.store.chats()
+        manual = await manual_waiting(ctx, chats)
+        found = [_out(c, (k := (c.instance, c.chat_id)) in silent, pauses.get(k), manual.get(k)) for c in chats]
         found = [c for c in found if _matches(c, filters.q)]
         counts: dict[State, int] = {}
         for c in found:
@@ -179,7 +196,23 @@ def create_inbox_router(require_api_key: Callable[..., None]) -> APIRouter:
         await find(request, instance, chat_id)
         await release(request.app.state.ctx, instance, chat_id)
 
-    return router
+    bot = APIRouter(prefix="/api/admin/bot-settings", dependencies=[Depends(require_api_key)])
+
+    @bot.get("")
+    async def get_bot(request: Request) -> BotSettings:
+        return await request.app.state.shop.bot_settings()
+
+    @bot.put("")
+    async def put_bot(body: BotIn, request: Request) -> BotSettings:
+        """Enciende o apaga el bot en WhatsApp y en la web."""
+        settings = await set_bot(request.app.state.ctx, body.enabled)
+        log.warning("Bot %s desde el panel", "encendido" if settings.enabled else "apagado")
+        return settings
+
+    both = APIRouter()
+    both.include_router(router)
+    both.include_router(bot)
+    return both
 
 
 async def _send_whatsapp(ctx: Any, instance: str, chat_id: str, text: str) -> str | None:

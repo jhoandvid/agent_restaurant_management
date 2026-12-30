@@ -6,6 +6,8 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { AdminLayout } from "./admin/AdminLayout";
 import { ConversationsPage } from "./admin/ConversationsPage";
+import { EvaluatePage } from "./admin/EvaluatePage";
+import { SettingsPage } from "./admin/SettingsPage";
 import { CustomersPage } from "./admin/CustomersPage";
 import { InventoryPage } from "./admin/InventoryPage";
 import { PaymentsPage } from "./admin/PaymentsPage";
@@ -40,6 +42,8 @@ createRoot(document.getElementById("root")!).render(
             <Route path="clientes" element={<CustomersPage />} />
             {SHOW_INVENTORY && <Route path="inventario" element={<InventoryPage />} />}
             <Route path="pagos" element={<PaymentsPage />} />
+            <Route path="evaluar" element={<EvaluatePage />} />
+            <Route path="configuracion" element={<SettingsPage />} />
             <Route path="productos" element={<ProductsPage />} />
             <Route path="*" element={<Navigate to="/panel" replace />} />
           </Route>

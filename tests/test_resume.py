@@ -5,7 +5,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from agent_with_whatsapp.app import app
-from agent_with_whatsapp.resume import SORRY, SORRY_CASE, _is_closing, sweep
+from agent_with_whatsapp.conversation.cases import is_closing
+from agent_with_whatsapp.resume import SORRY, SORRY_CASE, sweep
 from test_inbox import attention, inbox, listing, say, url, whatsapp  # noqa: F401
 from test_payments import pay, photo, staff_order, whatsapp_order  # noqa: F401
 from test_pipeline import CHAT, run_queue
@@ -101,4 +102,4 @@ async def test_receipt_sent_while_nobody_answered(pay):  # noqa: F811
     ("ok, muchas gracias", True), ("👍", True), ("¿ok?", False), ("[imageMessage]", False), ("gracias, ¿y mi pedido?", False),
 ])
 def test_closing(text, closing):
-    assert _is_closing(text) is closing
+    assert is_closing(text) is closing

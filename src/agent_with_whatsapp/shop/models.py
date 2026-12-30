@@ -150,6 +150,13 @@ class OrderPage(BaseModel):
     counts: dict[OrderStatus, int]
 
 
+class BotSettings(BaseModel):
+    """Interruptor general del bot. Apagado, los mensajes entran igual y los atiende el equipo."""
+
+    enabled: bool = True
+    off_since: datetime | None = None
+
+
 class Summary(BaseModel):
     active: int  # sin terminar, de cualquier fecha
     orders: int  # desde la fecha pedida, sin cancelados

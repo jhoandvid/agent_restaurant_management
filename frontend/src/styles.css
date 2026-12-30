@@ -363,3 +363,25 @@ textarea { resize: vertical; }
 .account label { display: grid; gap: 6px; font-weight: 600; font-size: .94rem; }
 .account .icon-button { justify-self: end; }
 .chat-receipt { margin-bottom: 10px; }
+
+/* ---------------- Configuración y evaluación del bot ---------------- */
+.form > label.bot-switch { font-size: 1.08rem; font-weight: 700; }
+.payment-settings > .note { margin: 0; }
+.bot-off { display: block; margin-bottom: 20px; padding: 12px 16px; border-radius: 10px; background: #ffd9c4; color: #7a2c08; font-weight: 600; }
+.eval-intro { margin-top: 6px; max-width: 70ch; }
+.eval-setup { display: grid; gap: 16px; margin-top: 20px; padding: 20px; }
+.eval-setup .note, .eval-setup .error { margin: 0; }
+.admin .eval-group { flex-wrap: wrap; min-width: 0; margin: 0; padding: 0; border: 0; overflow: visible; }
+.eval-group legend { padding: 0; margin-bottom: 8px; font-weight: 600; font-size: .94rem; }
+.admin .eval-group button { border: 1px solid var(--line); min-height: 40px; }
+.admin .eval-group .eval-all { border-color: transparent; text-decoration: underline; text-underline-offset: 3px; }
+.eval-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.eval-history { display: grid; gap: 6px; max-width: 640px; margin-top: 24px; font-weight: 600; font-size: .94rem; }
+.eval-average { font-size: 1.75rem; font-variant-numeric: tabular-nums; }
+.eval-empty { margin-top: 20px; }
+.eval-event { align-self: center; max-width: 90%; font-size: .92rem; text-align: center; overflow-wrap: anywhere; }
+.verdict { flex: none; display: grid; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); overflow-wrap: anywhere; }
+.verdict dl { display: grid; gap: 10px; }
+.verdict dt strong { margin-right: 4px; font-variant-numeric: tabular-nums; }
+.verdict-problem { display: grid; gap: 6px; padding: 12px 14px; border-radius: 10px; background: #fff3cf; }
+.verdict-problem q { font-style: italic; white-space: pre-line; }

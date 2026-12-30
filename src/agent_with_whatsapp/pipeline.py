@@ -159,7 +159,7 @@ async def _deliver(reply: Reply | None, turn: Turn, ctx: "Context") -> tuple[str
                 turn.desk.products = []  # ya van en el PDF
             else:
                 log.warning("No está carta.pdf: la carta se envía escrita")
-        text = await turn.desk.with_payment(text + _as_text(turn.desk), web=False)
+        text = await turn.desk.with_payment(text + as_text(turn.desk), web=False)
     sent_id = None
     if text:
         await ctx.handoff.expect_bot_message(turn.instance, turn.chat_id, text)
@@ -185,7 +185,7 @@ async def _deliver(reply: Reply | None, turn: Turn, ctx: "Context") -> tuple[str
     return sent_id, text
 
 
-def _as_text(desk: OrderDesk) -> str:
+def as_text(desk: OrderDesk) -> str:
     """WhatsApp no tiene las tarjetas ni los botones de la web: van escritos."""
     parts = [f"• {p.name}: ${p.price:,}".replace(",", ".") for p in desk.products]
     text = "\n\n" + "\n".join(parts) if parts else ""

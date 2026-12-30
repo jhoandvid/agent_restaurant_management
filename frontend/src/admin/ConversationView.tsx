@@ -7,12 +7,14 @@ import { CASE_LABEL, PAUSE_LABEL, contactName, money, readable, times, when } fr
 import type { ConversationDetail, Order, OrderStatus } from "../types";
 import { StateBadge } from "./ConversationsPage";
 import { OrderDrawer } from "./OrderDrawer";
+import { useBot } from "./SettingsPage";
 
 const AUTHOR = { user: "Cliente", assistant: "Bot", human: "Equipo" };
 
 export function ConversationView({ instance, chatId, onClose }: { instance: string; chatId: string; onClose: () => void }) {
   const queryClient = useQueryClient();
   const path = `/conversations/${encodeURIComponent(instance)}/${encodeURIComponent(chatId)}`;
+  const botOff = useBot().data?.enabled === false;
   const [text, setText] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -58,12 +60,12 @@ export function ConversationView({ instance, chatId, onClose }: { instance: stri
           <p className="muted">{c.web ? "Chat web" : "WhatsApp"}{c.phone && ` · ${c.phone}`}{c.web && c.phone && " (sin verificar)"}</p>
         </div>
         <StateBadge conversation={c} />
-        {(c.state === "normal" || c.state === "saturated") && (
+        {!botOff && (c.state === "normal" || c.state === "saturated") && (
           <button type="button" className="button small" disabled={act.isPending} onClick={() => act.mutate("take")}><Hand size={16} /> Tomar chat</button>
         )}
-        {c.state !== "normal" && (
+        {(botOff ? c.state === "attention" || !!c.case : c.state !== "normal") && (
           <button type="button" className="button small" disabled={act.isPending} onClick={() => act.mutate("resolve")}>
-            <Check size={16} /> {c.case ? "Marcar resuelto" : "Devolver al bot"}
+            <Check size={16} /> {c.case || botOff ? "Marcar resuelto" : "Devolver al bot"}
           </button>
         )}
       </header>
@@ -100,7 +102,7 @@ export function ConversationView({ instance, chatId, onClose }: { instance: stri
       {data.reachable ? (
         <form className="reply" onSubmit={(e: FormEvent) => { e.preventDefault(); reply(); }}>
           <textarea
-            aria-label="Respuesta" placeholder={c.state === "normal" ? "Al responder, el bot deja de contestar en este chat" : "Escribe tu respuesta"}
+            aria-label="Respuesta" placeholder={c.state === "normal" && !botOff ? "Al responder, el bot deja de contestar en este chat" : "Escribe tu respuesta"}
             rows={2} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); reply(); } }}
           />

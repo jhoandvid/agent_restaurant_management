@@ -194,3 +194,45 @@ export interface RecipeItem {
   ingredient_id: number;
   quantity: number;
 }
+
+export interface BotSettings {
+  enabled: boolean;
+  off_since: string | null;
+}
+
+export type EvalChannel = "whatsapp" | "web";
+
+export interface EvalResult {
+  scenario: string;
+  name: string;
+  about: string;
+  status: "waiting" | "talking" | "judging" | "done" | "error" | "stopped";
+  /** system: lo que pasó y no es un mensaje (botones, pedido creado, traspaso). */
+  lines: { role: "user" | "assistant" | "system"; text: string }[];
+  verdict: {
+    summary: string;
+    scores: { id: string; label: string; score: number; reason: string }[];
+    problems: { quote: string; issue: string; suggestion: string }[];
+    average: number;
+    passed: boolean;
+  } | null;
+  error: string;
+}
+
+export interface EvalRun {
+  id: string;
+  channel: EvalChannel;
+  agent: string;
+  created_at: string;
+  status: "running" | "done" | "stopped";
+  results: EvalResult[];
+}
+
+export interface Evals {
+  /** Por qué no se puede evaluar; vacío si se puede. */
+  problem: string;
+  running: string | null;
+  channels: { id: EvalChannel; agent: string }[];
+  scenarios: { id: string; name: string; about: string }[];
+  runs: (Pick<EvalRun, "id" | "channel" | "agent" | "created_at" | "status"> & { passed: number; judged: number; total: number; average: number | null })[];
+}

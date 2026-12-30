@@ -4,13 +4,16 @@ El bot calla mientras el caso siga abierto, salvo que nadie del equipo responda 
 cuenta) sigue venciendo con HANDOFF_TTL_HOURS.
 """
 
+import re
+import unicodedata
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal, get_args
 
 from pydantic import BaseModel
 
 from ..agents.base import CaseKind, HistoryItem, Role
+from ..shop import BotSettings
 
 if TYPE_CHECKING:
     from ..handlers import Context
@@ -26,6 +29,20 @@ class Case(BaseModel):
     reason: str
     order_number: int | None
     created_at: datetime
+
+
+# Si lo último fue una despedida no hay nada que contestar
+_CLOSING = {
+    "gracias", "muchas", "mil", "ok", "okay", "vale", "listo", "dale", "bueno", "perfecto", "genial", "super", "entendido",
+    "de", "acuerdo", "muy", "amable", "chao", "adios", "feliz", "dia", "tarde", "noche", "buen", "buena",
+}
+
+
+def is_closing(text: str) -> bool:
+    if re.fullmatch(r"\[\w+\]", text):  # un adjunto
+        return False
+    plain = "".join(c for c in unicodedata.normalize("NFD", text.lower()) if not unicodedata.combining(c))
+    return "?" not in text and set(re.findall(r"[a-z0-9]+", plain)) <= _CLOSING
 
 
 @dataclass
@@ -61,8 +78,8 @@ class Chat:
 
 
 async def is_attended(ctx: "Context", instance: str, chat_id: str) -> bool:
-    """El bot no responde: lo atiende una persona o está en pausa por saturación."""
-    return await _with_team(ctx, instance, chat_id) or await ctx.spam.paused(instance, chat_id)
+    """El bot no responde: está apagado, lo atiende una persona o está en pausa por saturación."""
+    return not (await ctx.shop.bot_settings()).enabled or await _with_team(ctx, instance, chat_id) or await ctx.spam.paused(instance, chat_id)
 
 
 async def _with_team(ctx: "Context", instance: str, chat_id: str) -> bool:
@@ -72,9 +89,38 @@ async def _with_team(ctx: "Context", instance: str, chat_id: str) -> bool:
 
 
 async def count_message(ctx: "Context", instance: str, chat_id: str) -> None:
-    """Cuenta para la pausa por saturación. Con una persona atendiendo el bot no gasta nada, así que no cuenta."""
-    if not await _with_team(ctx, instance, chat_id):
+    """Cuenta para la pausa por saturación. Si el bot no contesta no gasta nada, así que no cuenta."""
+    if (await ctx.shop.bot_settings()).enabled and not await _with_team(ctx, instance, chat_id):
         await ctx.spam.message(instance, chat_id)
+
+
+HANDLED = "wa:handled"  # con el bot apagado: hasta cuándo el equipo dio por atendido cada chat
+
+
+async def set_bot(ctx: "Context", enabled: bool) -> BotSettings:
+    old = await ctx.shop.bot_settings()
+    if old.enabled == enabled:
+        return old
+    settings = BotSettings(enabled=enabled, off_since=None if enabled else datetime.now(UTC))
+    await ctx.redis.delete(HANDLED)
+    await ctx.shop.save_bot_settings(settings)
+    return settings
+
+
+async def manual_waiting(ctx: "Context", chats: list[Chat]) -> dict[tuple[str, str], datetime]:
+    """Con el bot apagado, quiénes escribieron y nadie les ha contestado (y desde cuándo). Encendido, nadie."""
+    bot = await ctx.shop.bot_settings()
+    if bot.enabled or bot.off_since is None:
+        return {}
+    handled = await ctx.redis.hgetall(HANDLED)
+    waiting = {}
+    for c in chats:
+        since = bot.off_since
+        if done := handled.get(f"{c.instance}|{c.chat_id}"):
+            since = max(since, datetime.fromisoformat(done))
+        if c.last_role == "user" and c.user_at and c.user_at > since and not is_closing(c.last_text):
+            waiting[c.instance, c.chat_id] = c.user_at
+    return waiting
 
 
 async def bot_history(ctx: "Context", instance: str, chat_id: str) -> list[HistoryItem]:
@@ -94,6 +140,8 @@ async def open_case(
 
 async def release(ctx: "Context", instance: str, chat_id: str) -> bool:
     """Cierra el caso, si hay, y el bot vuelve a atender."""
+    if not (await ctx.shop.bot_settings()).enabled:
+        await ctx.redis.hset(HANDLED, f"{instance}|{chat_id}", datetime.now(UTC).isoformat())
     resolved = await ctx.store.resolve_case(chat_id, instance)
     unpaused = await ctx.spam.clear(instance, chat_id)
     return await ctx.handoff.release(instance, chat_id) or resolved or unpaused
