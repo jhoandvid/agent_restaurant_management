@@ -45,9 +45,11 @@ Revisión hecha el 2026-11-26 sobre Evolution API v2.3.8, Chatwoot v4.20.1 y la 
 8. **El token del webhook de Chatwoot queda guardado en la base de Chatwoot** (es parte de la URL del
    webhook de cuenta). Un administrador de Chatwoot puede verlo; con él solo se puede reactivar el bot en
    un chat. Si lo rotas (`WEBHOOK_SECRET`), la app actualiza el webhook al arrancar.
-9. **Contenido de los mensajes**: el historial (tabla `messages` en la base `agent`) y, con `AGENT=claude`,
-   los mensajes enviados a la API de Anthropic contienen datos personales de tus clientes. Infórmalo en tu
+9. **Contenido de los mensajes**: el historial (tabla `messages` en la base `agent`), las fichas de clientes (tabla `customers`) y, con
+   `AGENT=claude`, los mensajes, la ficha y los últimos pedidos enviados a la API de Anthropic contienen datos personales de tus clientes. Infórmalo en tu
    política de privacidad.
+10. **La carta web y `POST /api/orders` son públicas** y no tienen límite de peticiones propio. Los pedidos guardan
+    nombre, teléfono y dirección (tabla `orders`). Ver [web.md](web.md) antes de publicarla.
 
 ## Si vas a desplegar en un servidor
 

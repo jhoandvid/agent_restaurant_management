@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import Literal, Protocol, runtime_checkable
 
 from ..evolution.schemas import IncomingMessage
+from ..shop import Customer, CustomerData, Order
 
 Role = Literal["user", "assistant", "human"]
 
@@ -26,6 +27,8 @@ class Turn:
     contact_name: str | None
     messages: list[IncomingMessage]
     history: list[HistoryItem] = field(default_factory=list)
+    customer: Customer | None = None  # lo que ya se sabe del cliente
+    orders: list[Order] = field(default_factory=list)  # sus últimos pedidos, del más reciente al más antiguo
 
     @property
     def text(self) -> str:
@@ -41,6 +44,8 @@ class Reply:
     # True = pasar la conversación a un humano (el bot queda en silencio en este chat)
     handoff: bool = False
     handoff_reason: str | None = None
+    # Datos del cliente que el agente entendió en la conversación: se guardan en su ficha
+    customer: CustomerData | None = None
 
 
 @runtime_checkable

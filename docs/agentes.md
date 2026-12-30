@@ -55,6 +55,7 @@ librería o proveedor: añádela con `uv add <paquete>`.
 | `turn.messages` | Los `IncomingMessage` originales (`message_id`, `has_media`, `message_type`, `push_name`, …) |
 | `turn.history` | Conversación previa (`HistoryItem(role, content, created_at)`), roles `user`, `assistant` y `human` (asesor) |
 | `turn.number` / `turn.contact_name` | Número y nombre de WhatsApp del cliente |
+| `turn.customer` / `turn.orders` | Ficha del cliente (nombre, dirección, total de pedidos) y sus 3 últimos pedidos |
 | `turn.chat_id` / `turn.instance` | Identificadores del chat y de la instancia |
 
 Para descargar un adjunto: `await ctx.evolution.get_media_base64(msg.message_id, instance)` (pásale el
@@ -66,6 +67,7 @@ cliente de Evolution a tu agente si lo necesitas).
 |---|---|
 | `text` | Se envía al cliente (con indicador de "escribiendo…") y se guarda en el historial. |
 | `handoff=True` | El bot deja de responder en ese chat; si hay Chatwoot, la conversación se etiqueta `humano`, se abre y recibe una nota privada con `handoff_reason`. Si no hay `text`, se envía `HANDOFF_MESSAGE`. |
+| `customer=CustomerData(name=…, address=…)` | Se guarda en la ficha del cliente. Los campos vacíos no borran nada. |
 | `None` | No se responde (el mensaje igual queda en el historial). |
 
 **Respaldo:** si el agente falla en todos los reintentos, se envía `AGENT_GENERIC_MESSAGE` para que el
@@ -79,6 +81,8 @@ cliente no quede sin respuesta. El agente Claude también lo envía si el modelo
 - **Memoria**: recibe los últimos `AGENT_HISTORY_LIMIT` mensajes del chat.
 - **Herramienta `transfer_to_human`**: Claude decide cuándo pasar a un asesor (pedido del cliente, enojo,
   pagos/reclamos…) y escribe el mensaje de aviso.
+- **Herramienta `save_customer`**: guarda el nombre y la dirección que diga el cliente. Claude recibe la ficha y los
+  últimos pedidos, así no vuelve a preguntar lo que ya se sabe.
 - **Respaldo ante rechazos**: si el modelo rechaza una solicitud, la API reintenta con el modelo de respaldo
   recomendado (`fallbacks: "default"`); si aun así la rechaza, se pasa a un humano.
 - **Caché de prompt** para abaratar los mensajes repetidos del historial.

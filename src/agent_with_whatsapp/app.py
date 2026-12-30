@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from redis.asyncio import Redis
 
@@ -16,6 +17,8 @@ from .conversation import Handoff, MemoryStore, MessageBuffer, PostgresStore, St
 from .integrations.chatwoot import ChatwootClient, chat_ids_from_chatwoot
 from .config import get_settings
 from .evolution import EvolutionClient, EvolutionError, WebhookEvent
+from .shop import MemoryShop, PostgresShop, create_router
+from .shop.routes import WEB_DIR
 
 settings = get_settings()
 logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -52,9 +55,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     store: Store
     if settings.database_url:
         store = await PostgresStore.connect(settings.database_url)
+        app.state.shop = await PostgresShop.create(store.pool)
     else:
-        log.warning("DATABASE_URL vacío: el historial se guarda en memoria y se pierde al reiniciar")
+        log.warning("DATABASE_URL vacío: el historial y los pedidos se guardan en memoria y se pierden al reiniciar")
         store = MemoryStore()
+        app.state.shop = MemoryShop()
 
     agent = load_agent(settings)
     chatwoot = (
@@ -71,6 +76,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         buffer=MessageBuffer(redis, settings.agent_debounce_seconds, settings.agent_max_retries),
         agent=agent,
         chatwoot=chatwoot,
+        shop=app.state.shop,
     )
     app.state.ctx = ctx
 
@@ -141,6 +147,8 @@ async def ensure_instance(evolution: EvolutionClient, retries: int = 30, delay: 
 
 
 app = FastAPI(title="Agent with WhatsApp", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(create_router(settings.restaurant_name, require_api_key))
+app.mount("/static", StaticFiles(directory=WEB_DIR / "static", check_dir=False), name="static")
 
 
 def _ctx(request: Request) -> handlers.Context:

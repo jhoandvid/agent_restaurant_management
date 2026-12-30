@@ -15,8 +15,10 @@ from typing import TYPE_CHECKING
 from .agents.base import Reply, Turn, render_message
 from .evolution.client import EvolutionError
 from .evolution.schemas import IncomingMessage
+from .shop import CustomerData, OrderFilter
 
 if TYPE_CHECKING:
+    from .config import Settings
     from .handlers import Context
 
 log = logging.getLogger(__name__)
@@ -24,6 +26,13 @@ log = logging.getLogger(__name__)
 
 def _ignored_chat(jid: str) -> bool:
     return jid.endswith("@broadcast") or jid.startswith("status@") or jid.endswith("@newsletter")
+
+
+def is_customer_chat(msg: IncomingMessage, s: "Settings") -> bool:
+    """Chat con una persona y, si hay AGENT_ALLOWED_NUMBERS, de las permitidas."""
+    return not (
+        _ignored_chat(msg.remote_jid) or msg.is_group or (s.allowed_numbers and msg.number not in s.allowed_numbers)
+    )
 
 
 async def on_incoming(msg: IncomingMessage, ctx: "Context") -> None:
@@ -69,11 +78,16 @@ async def process_batch(key: str, msgs: list[IncomingMessage], ctx: "Context") -
             instance=instance, chat_id=chat_id, number=last.number,
             contact_name=last.push_name, messages=msgs, history=history,
         )
+        if last.phone:
+            turn.customer = await ctx.shop.customer(last.phone)
+            turn.orders = (await ctx.shop.orders(OrderFilter(phone=last.phone, limit=3))).items
         _background(ctx.evolution.mark_as_read(chat_id, last.message_id, instance=instance))
         _background(ctx.evolution.send_presence(chat_id, "composing", delay=3000, instance=instance))
 
         assert ctx.agent is not None
         reply = await ctx.agent.reply(turn)
+        if reply and reply.customer and last.phone:
+            await _save_customer(last.phone, reply.customer, ctx)
         sent_id, sent_text = await _deliver(reply, turn, ctx)
     except EvolutionError as exc:
         # 4xx (p. ej. número inexistente) no se arregla reintentando; 429/5xx sí
@@ -95,6 +109,13 @@ async def process_batch(key: str, msgs: list[IncomingMessage], ctx: "Context") -
     except Exception:
         log.exception("No se pudo guardar el historial de %s", key)
     await ctx.buffer.done(key)
+
+
+async def _save_customer(phone: str, data: CustomerData, ctx: "Context") -> None:
+    try:
+        await ctx.shop.update_customer(phone, {k: v for k, v in data.model_dump().items() if v})
+    except Exception:  # no dejar al cliente sin respuesta por esto
+        log.exception("No se pudo guardar la ficha de %s", phone)
 
 
 async def _deliver(reply: Reply | None, turn: Turn, ctx: "Context") -> tuple[str | None, str | None]:

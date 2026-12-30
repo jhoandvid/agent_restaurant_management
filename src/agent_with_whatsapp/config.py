@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     webhook_secret: str = Field(min_length=24)
     app_api_key: str = Field(min_length=24)
 
+    # ---------------- Web del restaurante ----------------
+    restaurant_name: str = "Mi restaurante"
+
     # ---------------- Infra ----------------
     redis_url: str = "redis://localhost:7479/0"
     database_url: str = ""

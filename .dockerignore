@@ -4,3 +4,5 @@
 __pycache__
 *.pyc
 docker
+frontend/node_modules
+src/agent_with_whatsapp/web/dist

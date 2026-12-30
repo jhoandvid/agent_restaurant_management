@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup env up down restart restart-app logs ps qr state chatwoot test handoffs
+.PHONY: help setup env up down restart restart-app logs ps qr state chatwoot test handoffs web web-dev
 
 help: ## Muestra esta ayuda
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
@@ -39,6 +39,12 @@ chatwoot: ## Conecta la instancia con Chatwoot (usa CHATWOOT_* del .env)
 
 handoffs: ## Chats atendidos por un humano (bot en silencio)
 	@curl -s -H "X-API-Key: $$(grep -E '^APP_API_KEY=' .env | cut -d= -f2)" localhost:7400/handoff; echo
+
+web: ## Compila la web (solo si corres la app fuera de docker)
+	cd frontend && npm ci && npm run build
+
+web-dev: ## Web con recarga en vivo en :5173 (usa la API de :7400)
+	cd frontend && npm install && npm run dev
 
 test: ## Ejecuta las pruebas
 	uv run pytest -q

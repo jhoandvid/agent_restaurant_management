@@ -1,3 +1,12 @@
+# 1) Compila la web (React)
+FROM node:26-slim AS web
+WORKDIR /build/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend ./
+RUN npm run build
+
+# 2) App
 FROM python:3.15-slim
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
@@ -8,6 +17,7 @@ COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --locked --no-install-project --no-dev
 
 COPY src ./src
+COPY --from=web /build/src/agent_with_whatsapp/web/dist ./src/agent_with_whatsapp/web/dist
 COPY prompts ./prompts
 RUN uv sync --locked --no-dev
 

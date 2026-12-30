@@ -1,5 +1,6 @@
 """Modelos del webhook de Evolution API y normalización a un mensaje genérico."""
 
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -41,6 +42,14 @@ class IncomingMessage(BaseModel):
     has_media: bool = False
     timestamp: datetime
     raw: dict[str, Any] = Field(default_factory=dict, repr=False)  # no se guarda en la cola
+
+    @property
+    def phone(self) -> str | None:
+        """Teléfono real del cliente. WhatsApp a veces solo da un id interno (LID), que no es un teléfono."""
+        if self.is_group or self.remote_jid == f"{self.number}@lid":
+            return None
+        number = self.number.split(":")[0]  # "57300…:12" = dispositivo vinculado
+        return number if re.fullmatch(r"[0-9]{7,15}", number) else None
 
     @classmethod
     def from_event(cls, event: WebhookEvent) -> "IncomingMessage | None":

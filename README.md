@@ -48,7 +48,7 @@ class MiAgente:
 
 | Servicio | Puerto | Notas |
 |---|---|---|
-| app | 7400 | Webhooks (token), `/send/text` y `/handoff` (header `X-API-Key`), `/health` |
+| app | 7400 | Carta web (`/`), panel (`/panel`), API (`/api`), webhooks (token), `/send/text` y `/handoff` (header `X-API-Key`), `/health` |
 | evolution-api | 7401 | Conexión con WhatsApp; panel en `/manager` |
 | chatwoot | 7402 | Bandeja de atención para asesores (Postgres propio con pgvector + sidekiq) |
 | postgres | 7432 | db `evolution` (Evolution) y db `agent` (historial de la app) |
@@ -58,6 +58,7 @@ Todos los puertos escuchan solo en `127.0.0.1`.
 
 ## Documentación
 
+- [docs/web.md](docs/web.md): carta web, panel de pedidos y productos, y su API.
 - [docs/agentes.md](docs/agentes.md): conectar agentes, memoria, agrupación de mensajes, traspaso a humanos.
 - [docs/instancias.md](docs/instancias.md): instancias, QR y recuperación.
 - [docs/chatwoot.md](docs/chatwoot.md): puesta en marcha de Chatwoot (local).

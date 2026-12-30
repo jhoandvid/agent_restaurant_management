@@ -16,3 +16,6 @@ wheels/
 # Datos y respaldos (sesiones de WhatsApp, bases de datos, datos personales)
 data/
 backups/
+
+# Web (se genera con make web)
+node_modules/

@@ -1,0 +1,121 @@
+import { useQuery } from "@tanstack/react-query";
+import { ArrowRight, Minus, Plus, ShoppingBag } from "lucide-react";
+import { useRef, useState } from "react";
+import { Link } from "react-router";
+import { api, useStoreName } from "../api";
+import { ErrorText, Photo } from "../components/ui";
+import { money } from "../format";
+import type { Product } from "../types";
+import { CartDrawer } from "./CartDrawer";
+import { MAX_QUANTITY, useCart } from "./useCart";
+
+export function Quantity({ product, quantity, onChange }: { product: Product; quantity: number; onChange: (delta: number) => void }) {
+  const add = useRef<HTMLButtonElement>(null);
+  return (
+    <div className={quantity ? "stepper" : ""}>
+      {quantity > 0 && (
+        <>
+          <button
+            type="button"
+            aria-label={`Quitar ${product.name}`}
+            onClick={() => {
+              if (quantity === 1) add.current?.focus(); // este botón va a desaparecer
+              onChange(-1);
+            }}
+          >
+            <Minus size={18} />
+          </button>
+          <span aria-live="polite">{quantity}</span>
+        </>
+      )}
+      <button
+        ref={add}
+        key="add"
+        type="button"
+        className={quantity ? "" : "button primary"}
+        aria-label={`Agregar ${product.name}`}
+        disabled={quantity >= MAX_QUANTITY}
+        onClick={() => onChange(1)}
+      >
+        {quantity ? <Plus size={18} /> : "Agregar"}
+      </button>
+    </div>
+  );
+}
+
+export function StorePage() {
+  const name = useStoreName();
+  const { data: products = [], error, isPending } = useQuery({
+    queryKey: ["products"],
+    queryFn: () => api<Product[]>("/products"),
+  });
+  const { cart, change, remove, clear } = useCart();
+  const [open, setOpen] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const lastOrder = localStorage.getItem("order");
+
+  const categories = [...new Set(products.map((p) => p.category))];
+  const category = selected && categories.includes(selected) ? selected : null;
+  const lines = products.filter((p) => cart[p.id]).map((product) => ({ product, quantity: cart[product.id] }));
+  const count = lines.reduce((sum, l) => sum + l.quantity, 0);
+  const total = lines.reduce((sum, l) => sum + l.quantity * l.product.price, 0);
+
+  return (
+    <div className="store">
+      <title>{name ? `${name} · Carta` : "Carta"}</title>
+      <header className="store-head">
+        <h1>{name}</h1>
+        <button type="button" className="button primary" onClick={() => setOpen(true)}>
+          <ShoppingBag size={18} /> Pedido <span className="count">{count}</span>
+        </button>
+      </header>
+      <main>
+        {lastOrder && (
+          <Link className="last-order" to={`/pedido/${lastOrder}`}>
+            Ver el estado de mi último pedido <ArrowRight size={18} />
+          </Link>
+        )}
+        {categories.length > 0 && (
+          <nav className="chips" aria-label="Categorías">
+            {[null, ...categories].map((c) => (
+              <button key={c ?? ""} type="button" aria-pressed={c === category} onClick={() => setSelected(c)}>
+                {c ?? "Todo"}
+              </button>
+            ))}
+          </nav>
+        )}
+        <ErrorText error={error} />
+        {isPending && (
+          <div className="menu-grid" role="status" aria-label="Cargando la carta">
+            {Array.from({ length: 8 }, (_, i) => <div key={i} className="photo skeleton" />)}
+          </div>
+        )}
+        {!isPending && !error && !products.length && <p className="muted">Todavía no hay productos en la carta.</p>}
+        {categories.filter((c) => !category || c === category).map((c) => (
+          <section key={c} className="menu-section">
+            <h2>{c}</h2>
+            <div className="menu-grid">
+              {products.filter((p) => p.category === c).map((product) => (
+                <article key={product.id} className="dish">
+                  <Photo product={product} />
+                  <h3>{product.name}</h3>
+                  <p className="muted">{product.description}</p>
+                  <div className="dish-foot">
+                    <strong>{money(product.price)}</strong>
+                    <Quantity product={product} quantity={cart[product.id] ?? 0} onChange={(d) => change(product.id, d)} />
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        ))}
+      </main>
+      {count > 0 && (
+        <button type="button" className="button primary mobile-cart" onClick={() => setOpen(true)}>
+          <span>Ver pedido ({count})</span><strong>{money(total)}</strong>
+        </button>
+      )}
+      {open && <CartDrawer lines={lines} total={total} change={change} remove={remove} clear={clear} onClose={() => setOpen(false)} />}
+    </div>
+  );
+}

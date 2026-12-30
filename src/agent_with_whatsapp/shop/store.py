@@ -1,0 +1,418 @@
+"""Productos y pedidos: Postgres en uso normal, memoria para pruebas."""
+
+import json
+import re
+import uuid
+from collections import Counter
+from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime
+from typing import Any, Protocol
+
+import asyncpg
+
+from .inventory import Inventory, MemoryInventory, PostgresInventory
+from .models import (
+    Customer, CustomerData, CustomerFilter, CustomerPage, Order, OrderFilter, OrderIn, OrderLine, OrderPage, OrderStatus,
+    Product, ProductIn, Summary,
+)
+from .seed import DEMO_PRODUCTS
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS products (
+    id          BIGSERIAL PRIMARY KEY,
+    name        TEXT        NOT NULL,
+    description TEXT        NOT NULL DEFAULT '',
+    price       INTEGER     NOT NULL CHECK (price >= 0),
+    category    TEXT        NOT NULL,
+    image_url   TEXT,
+    available   BOOLEAN     NOT NULL DEFAULT true
+);
+CREATE TABLE IF NOT EXISTS product_images (
+    product_id BIGINT PRIMARY KEY REFERENCES products (id) ON DELETE CASCADE,
+    mime       TEXT  NOT NULL,
+    data       BYTEA NOT NULL
+);
+CREATE TABLE IF NOT EXISTS orders (
+    number        BIGSERIAL PRIMARY KEY,
+    id            TEXT        NOT NULL UNIQUE,
+    status        TEXT        NOT NULL DEFAULT 'nuevo',
+    customer_name TEXT        NOT NULL,
+    phone         TEXT        NOT NULL,
+    delivery      TEXT        NOT NULL,
+    address       TEXT        NOT NULL DEFAULT '',
+    notes         TEXT        NOT NULL DEFAULT '',
+    items         JSONB       NOT NULL,
+    total         BIGINT      NOT NULL,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS orders_created_idx ON orders (created_at);
+CREATE INDEX IF NOT EXISTS orders_phone_idx ON orders (phone);
+CREATE TABLE IF NOT EXISTS customers (
+    phone           TEXT PRIMARY KEY,
+    name            TEXT        NOT NULL DEFAULT '',
+    address         TEXT        NOT NULL DEFAULT '',
+    whatsapp_name   TEXT        NOT NULL DEFAULT '',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_message_at TIMESTAMPTZ
+);
+"""
+
+# El historial sale de orders por teléfono: no se guardan totales que puedan desactualizarse
+CUSTOMERS = """
+SELECT c.*, count(o.id) FILTER (WHERE o.status <> 'cancelado') AS orders,
+    coalesce(sum(o.total) FILTER (WHERE o.status <> 'cancelado'), 0)::bigint AS spent,
+    max(o.created_at) AS last_order_at
+FROM customers c LEFT JOIN orders o ON o.phone = c.phone
+"""
+
+CUSTOMER_COLUMNS = ("name", "address")
+PRODUCT_COLUMNS = ("name", "description", "price", "category", "image_url", "available")
+
+
+class ProductsUnavailable(Exception):
+    def __init__(self, product_ids: list[int]) -> None:
+        super().__init__(product_ids)
+        self.product_ids = product_ids
+
+
+class ShopStore(Protocol):
+    @property
+    def inventory(self) -> Inventory: ...
+    async def products(self, only_available: bool = False) -> list[Product]: ...
+    async def add_product(self, data: ProductIn) -> Product: ...
+    async def update_product(self, product_id: int, changes: dict[str, Any]) -> Product | None: ...
+    async def delete_product(self, product_id: int) -> bool: ...
+    async def set_image(self, product_id: int, mime: str, data: bytes) -> Product | None: ...
+    async def image(self, product_id: int) -> tuple[str, bytes] | None: ...
+    async def create_order(self, data: OrderIn) -> Order: ...
+    async def orders(self, filters: OrderFilter) -> OrderPage: ...
+    async def summary(self, since: datetime) -> Summary: ...
+    async def order(self, order_id: str) -> Order | None: ...
+    async def set_status(self, order_id: str, status: OrderStatus) -> Order | None: ...
+    async def customer_wrote(self, phone: str, whatsapp_name: str, data: CustomerData) -> None: ...
+    async def update_customer(self, phone: str, changes: dict[str, str]) -> Customer | None: ...
+    async def customer(self, phone: str) -> Customer | None: ...
+    async def customers(self, filters: CustomerFilter) -> CustomerPage: ...
+
+
+def _lines(data: OrderIn, products: Iterable[Product]) -> list[OrderLine]:
+    """El precio sale siempre de la carta, nunca de lo que envía el cliente."""
+    by_id = {p.id: p for p in products if p.available}
+    quantities: dict[int, int] = {}
+    for item in data.items:
+        quantities[item.product_id] = quantities.get(item.product_id, 0) + item.quantity
+    if missing := [pid for pid in quantities if pid not in by_id]:
+        raise ProductsUnavailable(missing)
+    return [
+        OrderLine(product_id=pid, name=by_id[pid].name, price=by_id[pid].price, quantity=qty)
+        for pid, qty in quantities.items()
+    ]
+
+
+FINISHED = ("entregado", "cancelado")
+
+
+def _search_terms(q: str) -> tuple[str, str, str]:
+    """(texto, número de pedido, dígitos de teléfono) a partir de lo escrito en el buscador."""
+    text = q.strip().lower()
+    digits = re.sub(r"[\s()+.#-]", "", text)
+    digits = digits if digits.isdecimal() else ""
+    return text, digits, "" if text.startswith("#") else digits
+
+
+def _image_url(product_id: int) -> str:
+    # La versión cambia con cada foto para que el navegador no muestre la anterior
+    return f"/api/products/{product_id}/image?v={uuid.uuid4().hex[:8]}"
+
+
+def _page(items: list[Order], counts: Mapping[OrderStatus, int], filters: OrderFilter) -> OrderPage:
+    total = sum(n for status, n in counts.items() if not filters.status or status in filters.status)
+    return OrderPage(items=items, total=total, counts=dict(counts))
+
+
+class PostgresShop:
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self.pool = pool
+        self.inventory = PostgresInventory(pool)
+
+    @classmethod
+    async def create(cls, pool: asyncpg.Pool) -> "PostgresShop":
+        shop = cls(pool)
+        async with pool.acquire() as conn, conn.transaction():
+            is_new = await conn.fetchval("SELECT to_regclass('products') IS NULL")
+            await conn.execute(SCHEMA)
+            if is_new:
+                for product in DEMO_PRODUCTS:
+                    await shop._insert(conn, product)
+            await shop.inventory.create_tables(conn)
+        return shop
+
+    async def _insert(self, conn: Any, data: ProductIn) -> Product:
+        row = await conn.fetchrow(
+            f"INSERT INTO products ({', '.join(PRODUCT_COLUMNS)}) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *",
+            *(getattr(data, c) for c in PRODUCT_COLUMNS),
+        )
+        return Product(**row)
+
+    async def products(self, only_available: bool = False) -> list[Product]:
+        rows = await self.pool.fetch("SELECT * FROM products WHERE available OR NOT $1 ORDER BY id", only_available)
+        return [Product(**r) for r in rows]
+
+    async def add_product(self, data: ProductIn) -> Product:
+        return await self._insert(self.pool, data)
+
+    async def update_product(self, product_id: int, changes: dict[str, Any]) -> Product | None:
+        columns = [c for c in PRODUCT_COLUMNS if c in changes]
+        assignments = ", ".join(f"{c} = ${i}" for i, c in enumerate(columns, start=2)) or "id = id"
+        row = await self.pool.fetchrow(
+            f"UPDATE products SET {assignments} WHERE id = $1 RETURNING *",
+            product_id, *(changes[c] for c in columns),
+        )
+        return Product(**row) if row else None
+
+    async def delete_product(self, product_id: int) -> bool:
+        return await self.pool.fetchval("DELETE FROM products WHERE id = $1 RETURNING id", product_id) is not None
+
+    async def set_image(self, product_id: int, mime: str, data: bytes) -> Product | None:
+        async with self.pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                "UPDATE products SET image_url = $2 WHERE id = $1 RETURNING *", product_id, _image_url(product_id)
+            )
+            if row is None:
+                return None
+            await conn.execute(
+                "INSERT INTO product_images (product_id, mime, data) VALUES ($1, $2, $3) "
+                "ON CONFLICT (product_id) DO UPDATE SET mime = excluded.mime, data = excluded.data",
+                product_id, mime, data,
+            )
+        return Product(**row)
+
+    async def image(self, product_id: int) -> tuple[str, bytes] | None:
+        row = await self.pool.fetchrow("SELECT mime, data FROM product_images WHERE product_id = $1", product_id)
+        return (row["mime"], row["data"]) if row else None
+
+    async def create_order(self, data: OrderIn) -> Order:
+        rows = await self.pool.fetch(
+            "SELECT * FROM products WHERE id = ANY($1::bigint[])", [i.product_id for i in data.items]
+        )
+        lines = _lines(data, [Product(**r) for r in rows])
+        async with self.pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                "INSERT INTO orders (id, customer_name, phone, delivery, address, notes, items, total) "
+                "VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8) RETURNING *",
+                uuid.uuid4().hex, data.customer_name, data.phone, data.delivery, data.address, data.notes,
+                json.dumps([line.model_dump() for line in lines]), sum(line.price * line.quantity for line in lines),
+            )
+            # La web no comprueba de quién es el teléfono: solo completa lo que falte, nunca reemplaza
+            await conn.execute(
+                "INSERT INTO customers AS c (phone, name, address) VALUES ($1, $2, $3) ON CONFLICT (phone) DO UPDATE SET "
+                "name = coalesce(nullif(c.name, ''), excluded.name), "
+                "address = coalesce(nullif(c.address, ''), excluded.address)",
+                data.phone, data.customer_name, data.address,
+            )
+        return self._order(row)
+
+    @staticmethod
+    def _order(row: Any) -> Order:
+        return Order(**{**row, "items": json.loads(row["items"])})
+
+    async def orders(self, filters: OrderFilter) -> OrderPage:
+        text, number, phone = _search_terms(filters.q)
+        where = (
+            "($1::timestamptz IS NULL OR created_at >= $1) AND ($2 = '' OR strpos(lower(customer_name), $2) > 0 "
+            "OR strpos(lower(address), $2) > 0 OR number::text = $3 OR ($4 <> '' AND strpos(phone, $4) > 0)) "
+            "AND ($5 = '' OR phone = $5)"
+        )
+        args = (filters.since, text, number, phone, filters.phone)
+        counts = await self.pool.fetch(f"SELECT status, count(*) AS n FROM orders WHERE {where} GROUP BY status", *args)
+        rows = await self.pool.fetch(
+            f"SELECT * FROM orders WHERE {where} AND (cardinality($6::text[]) = 0 OR status = ANY($6)) "
+            "ORDER BY number DESC LIMIT $7 OFFSET $8",
+            *args, filters.status, filters.limit, filters.offset,
+        )
+        return _page([self._order(r) for r in rows], {r["status"]: r["n"] for r in counts}, filters)
+
+    async def summary(self, since: datetime) -> Summary:
+        row = await self.pool.fetchrow(
+            "SELECT count(*) FILTER (WHERE status <> ALL($2::text[])) AS active, "
+            "count(*) FILTER (WHERE created_at >= $1 AND status <> 'cancelado') AS orders, "
+            "coalesce(sum(total) FILTER (WHERE created_at >= $1 AND status <> 'cancelado'), 0)::bigint AS sales "
+            "FROM orders",
+            since, list(FINISHED),
+        )
+        return Summary(**row, low_stock=await self.inventory.low_count())
+
+    async def order(self, order_id: str) -> Order | None:
+        row = await self.pool.fetchrow("SELECT * FROM orders WHERE id = $1", order_id)
+        return self._order(row) if row else None
+
+    async def set_status(self, order_id: str, status: OrderStatus) -> Order | None:
+        async with self.pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow("UPDATE orders SET status = $2 WHERE id = $1 RETURNING *", order_id, status)
+            if row is None:
+                return None
+            order = self._order(row)
+            await self.inventory.order_changed(conn, order, row["stock_used"])
+        return order
+
+    async def customer_wrote(self, phone: str, whatsapp_name: str, data: CustomerData) -> None:
+        await self.pool.execute(
+            "INSERT INTO customers AS c (phone, whatsapp_name, name, address, last_message_at) "
+            "VALUES ($1, $2, $3, $4, now()) ON CONFLICT (phone) DO UPDATE SET "
+            "whatsapp_name = coalesce(nullif(excluded.whatsapp_name, ''), c.whatsapp_name), "
+            "name = coalesce(nullif(excluded.name, ''), c.name), "
+            "address = coalesce(nullif(excluded.address, ''), c.address), last_message_at = now()",
+            phone, whatsapp_name, data.name, data.address,
+        )
+
+    async def update_customer(self, phone: str, changes: dict[str, str]) -> Customer | None:
+        columns = [c for c in CUSTOMER_COLUMNS if c in changes]
+        if columns:
+            assignments = ", ".join(f"{c} = ${i}" for i, c in enumerate(columns, start=2))
+            await self.pool.execute(
+                f"UPDATE customers SET {assignments} WHERE phone = $1", phone, *(changes[c] for c in columns)
+            )
+        return await self.customer(phone)
+
+    async def customer(self, phone: str) -> Customer | None:
+        row = await self.pool.fetchrow(f"{CUSTOMERS} WHERE c.phone = $1 GROUP BY c.phone", phone)
+        return Customer(**row) if row else None
+
+    async def customers(self, filters: CustomerFilter) -> CustomerPage:
+        text, _, phone = _search_terms(filters.q)
+        where = (
+            "WHERE $1 = '' OR strpos(lower(c.name), $1) > 0 OR strpos(lower(c.whatsapp_name), $1) > 0 "
+            "OR strpos(lower(c.address), $1) > 0 OR ($2 <> '' AND strpos(c.phone, $2) > 0)"
+        )
+        total = await self.pool.fetchval(f"SELECT count(*) FROM customers c {where}", text, phone)
+        rows = await self.pool.fetch(
+            f"{CUSTOMERS} {where} GROUP BY c.phone "
+            "ORDER BY greatest(c.last_message_at, max(o.created_at)) DESC NULLS LAST, c.phone LIMIT $3 OFFSET $4",
+            text, phone, filters.limit, filters.offset,
+        )
+        return CustomerPage(items=[Customer(**r) for r in rows], total=total)
+
+
+class MemoryShop:
+    """Para pruebas o si no hay DATABASE_URL (se pierde al reiniciar)."""
+
+    def __init__(self) -> None:
+        self._products = {i: Product(id=i, **p.model_dump()) for i, p in enumerate(DEMO_PRODUCTS, start=1)}
+        self.inventory = MemoryInventory(self._products)
+        self._next_id = len(self._products) + 1
+        self._images: dict[int, tuple[str, bytes]] = {}
+        self._orders: dict[str, Order] = {}
+        self._customers: dict[str, dict[str, Any]] = {}
+
+    async def products(self, only_available: bool = False) -> list[Product]:
+        return [p for p in self._products.values() if p.available or not only_available]
+
+    async def add_product(self, data: ProductIn) -> Product:
+        product = Product(id=self._next_id, **data.model_dump())
+        self._products[product.id] = product
+        self._next_id += 1
+        return product
+
+    async def update_product(self, product_id: int, changes: dict[str, Any]) -> Product | None:
+        if product_id not in self._products:
+            return None
+        self._products[product_id] = self._products[product_id].model_copy(update=changes)
+        return self._products[product_id]
+
+    async def delete_product(self, product_id: int) -> bool:
+        self._images.pop(product_id, None)
+        return self._products.pop(product_id, None) is not None
+
+    async def set_image(self, product_id: int, mime: str, data: bytes) -> Product | None:
+        product = await self.update_product(product_id, {"image_url": _image_url(product_id)})
+        if product:
+            self._images[product_id] = (mime, data)
+        return product
+
+    async def image(self, product_id: int) -> tuple[str, bytes] | None:
+        return self._images.get(product_id)
+
+    async def create_order(self, data: OrderIn) -> Order:
+        lines = _lines(data, self._products.values())
+        order = Order(
+            **data.model_dump(exclude={"items"}),
+            id=uuid.uuid4().hex,
+            number=len(self._orders) + 1,
+            status="nuevo",
+            items=lines,
+            total=sum(line.price * line.quantity for line in lines),
+            created_at=datetime.now(UTC),
+        )
+        self._orders[order.id] = order
+        saved = self._customer_row(data.phone)
+        saved["name"] = saved["name"] or data.customer_name
+        saved["address"] = saved["address"] or data.address
+        return order
+
+    async def orders(self, filters: OrderFilter) -> OrderPage:
+        text, number, phone = _search_terms(filters.q)
+        found = [
+            o for o in reversed(self._orders.values())
+            if (filters.since is None or o.created_at >= filters.since) and (not filters.phone or o.phone == filters.phone)
+            and (
+                not text or text in o.customer_name.lower() or text in o.address.lower()
+                or str(o.number) == number or (phone and phone in o.phone)
+            )
+        ]
+        items = [o for o in found if not filters.status or o.status in filters.status]
+        page = items[filters.offset : filters.offset + filters.limit]
+        return _page(page, Counter(o.status for o in found), filters)
+
+    async def summary(self, since: datetime) -> Summary:
+        orders = self._orders.values()
+        valid = [o for o in orders if o.created_at >= since and o.status != "cancelado"]
+        return Summary(
+            active=sum(o.status not in FINISHED for o in orders), orders=len(valid),
+            sales=sum(o.total for o in valid), low_stock=await self.inventory.low_count(),
+        )
+
+    async def order(self, order_id: str) -> Order | None:
+        return self._orders.get(order_id)
+
+    async def set_status(self, order_id: str, status: OrderStatus) -> Order | None:
+        if order_id not in self._orders:
+            return None
+        self._orders[order_id] = self._orders[order_id].model_copy(update={"status": status})
+        self.inventory.order_changed(self._orders[order_id])
+        return self._orders[order_id]
+
+    def _customer_row(self, phone: str) -> dict[str, Any]:
+        return self._customers.setdefault(phone, {
+            "phone": phone, "name": "", "address": "", "whatsapp_name": "",
+            "created_at": datetime.now(UTC), "last_message_at": None,
+        })
+
+    async def customer_wrote(self, phone: str, whatsapp_name: str, data: CustomerData) -> None:
+        found = {"whatsapp_name": whatsapp_name, **data.model_dump()}
+        self._customer_row(phone).update({k: v for k, v in found.items() if v}, last_message_at=datetime.now(UTC))
+
+    async def update_customer(self, phone: str, changes: dict[str, str]) -> Customer | None:
+        if phone in self._customers:
+            self._customers[phone].update(changes)
+        return await self.customer(phone)
+
+    async def customer(self, phone: str) -> Customer | None:
+        if phone not in self._customers:
+            return None
+        orders = [o for o in self._orders.values() if o.phone == phone]
+        valid = [o for o in orders if o.status != "cancelado"]
+        return Customer(
+            **self._customers[phone], orders=len(valid), spent=sum(o.total for o in valid),
+            last_order_at=max((o.created_at for o in orders), default=None),
+        )
+
+    async def customers(self, filters: CustomerFilter) -> CustomerPage:
+        text, _, digits = _search_terms(filters.q)
+        found = [
+            c for phone in self._customers if (c := await self.customer(phone))
+            and (
+                any(text in v.lower() for v in (c.name, c.whatsapp_name, c.address)) or (digits and digits in c.phone)
+            )
+        ]
+        found.sort(key=lambda c: max(d for d in (c.last_message_at, c.last_order_at, c.created_at) if d), reverse=True)
+        return CustomerPage(items=found[filters.offset : filters.offset + filters.limit], total=len(found))

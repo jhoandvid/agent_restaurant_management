@@ -1,0 +1,103 @@
+# Web del restaurante
+
+Hecha en React + TypeScript (Vite). El código está en `frontend/` y la API en `src/agent_with_whatsapp/shop/`.
+La sirve la misma app (puerto 7400): Docker la compila solo, así que basta con `make restart-app`.
+
+| Página | Para quién | Qué hace |
+|---|---|---|
+| `/` | Clientes | Carta con fotos, carrito y pedido |
+| `/pedido/{id}` | Clientes | Seguimiento del pedido |
+| `/panel` | Administración | Todos los pedidos: búsqueda, filtros, detalle, cambio de estado y ventas del día |
+| `/panel/clientes` | Administración | Clientes: nombre, teléfono, dirección e historial de pedidos |
+| `/panel/productos` | Administración | Crear, editar, marcar agotado y eliminar productos con foto y receta |
+| `/panel/inventario` | Administración | Materia prima: existencias, compras, pérdidas, conteos y qué falta comprar |
+
+`/panel` pide la clave `APP_API_KEY` del `.env`. Se guarda solo en esa pestaña del navegador.
+El nombre que ven los clientes se cambia con `RESTAURANT_NAME`.
+
+La primera vez se carga una carta de ejemplo (productos y precios inventados): cámbiala en `/panel`.
+Los precios son enteros en pesos colombianos.
+
+## Desarrollo
+
+```bash
+make web-dev   # http://localhost:5173, recarga al guardar y usa la API de :7400
+make web       # compila; solo hace falta si corres la app fuera de docker
+```
+
+## API
+
+| Método | Ruta | Uso |
+|---|---|---|
+| GET | `/api/store` | Nombre del restaurante |
+| GET | `/api/products` | Productos disponibles |
+| POST | `/api/orders` | Crear un pedido |
+| GET | `/api/orders/{id}` | Estado de un pedido (sin datos personales) |
+| GET / POST | `/api/admin/products` | Listar todos / crear |
+| PATCH / DELETE | `/api/admin/products/{id}` | Editar (solo los campos enviados) / eliminar |
+| PUT | `/api/admin/products/{id}/image` | Subir foto: el archivo como cuerpo (JPG, PNG o WebP, máx. 5 MB) |
+| GET | `/api/admin/orders` | Pedidos, del más reciente al más antiguo. Filtros: `status` (repetible), `q`, `phone` (exacto), `since`, `limit` (máx. 100), `offset` |
+| GET | `/api/admin/summary?since=2026-01-01T00:00:00Z` | Pedidos activos y ventas desde una fecha (sin cancelados) |
+| PATCH | `/api/admin/orders/{id}` | Cambiar estado: `{"status": "preparando"}` |
+| GET | `/api/admin/customers` | Clientes, primero los de actividad más reciente. Filtros: `q`, `limit` (máx. 100), `offset` |
+| PATCH | `/api/admin/customers/{phone}` | Corregir `name` o `address` |
+| GET / POST | `/api/admin/ingredients` | Insumos y productos sin receta / crear insumo |
+| PATCH / DELETE | `/api/admin/ingredients/{id}` | Editar (menos la unidad) / eliminar, también de las recetas |
+| GET / POST | `/api/admin/ingredients/{id}/movements` | Historial / registrar: `{"kind": "compra", "quantity": 5000, "total_cost": 150000}` |
+| GET / PUT | `/api/admin/products/{id}/recipe` | Ver / reemplazar la receta: `{"items": [{"ingredient_id": 1, "quantity": 150}]}` |
+
+Las rutas `/api/admin` exigen el header `X-API-Key: $APP_API_KEY`.
+Estados: `nuevo`, `preparando`, `listo`, `en_camino`, `entregado`, `cancelado`.
+
+```bash
+curl -X POST localhost:7400/api/orders -H 'Content-Type: application/json' -d '{
+  "customer_name": "Ana", "phone": "573001112233",
+  "delivery": "domicilio", "address": "Calle 1 # 2-3",
+  "items": [{"product_id": 1, "quantity": 2}]
+}'
+```
+
+El total se calcula en el servidor con los precios de la carta. Si algo ya no está disponible responde
+`409` con los `product_ids` afectados.
+
+## Clientes
+
+La tabla `customers` se llena sola. Cada cliente se identifica por su teléfono, siempre con código de país
+(a un celular colombiano de 10 dígitos se le añade el 57), y su historial son los pedidos hechos con ese número.
+
+| Origen | Qué guarda |
+|---|---|
+| Mensaje de WhatsApp | Teléfono y nombre de perfil. Además, nombre y dirección si los escribe: "me llamo Ana", "Dirección: …", "Calle 10 # 5-20 apto 301" (reglas en `shop/extract.py`, sin IA) |
+| `AGENT=claude` | También lo que se diga de otras formas, con la herramienta `save_customer` |
+| Pedido en la web | Completa nombre y dirección si faltan. Nunca los reemplaza: la web no comprueba de quién es el teléfono |
+| Panel | Correcciones a mano |
+
+El dato más reciente que escribe el cliente por WhatsApp reemplaza al anterior. No se guardan grupos ni, si está
+definido `AGENT_ALLOWED_NUMBERS`, los demás números. Funciona también con `AGENT=none` y mientras atiende un humano.
+
+## Inventario
+
+Las existencias solo cambian con un movimiento, y todos quedan en el historial del insumo:
+
+| Movimiento | Efecto |
+|---|---|
+| `compra` | Suma. Si se indica lo pagado, actualiza el costo por unidad (el de la última compra) |
+| `merma` | Resta lo dañado, vencido o perdido |
+| `conteo` | Reemplaza la cantidad por la que hay de verdad |
+| `consumo` | Automático: descuenta las recetas cuando el pedido pasa a `preparando` (o a un estado posterior), una sola vez |
+| `devolucion` | Automático: si el pedido vuelve a `nuevo`, devuelve lo descontado |
+
+- Un pedido `nuevo` no descuenta: la web es pública y un pedido falso vaciaría el inventario.
+- Cancelar un pedido que ya se empezó a preparar no devuelve los insumos, porque ya se gastaron.
+- Quedarse sin un insumo no bloquea la venta ni oculta el producto: la cantidad queda en negativo hasta que se corrija.
+- Un producto sin receta no descuenta nada; el panel avisa cuáles son.
+
+La primera vez se cargan 32 insumos típicos con existencias y costos en 0, y recetas aproximadas para los productos de
+ejemplo que sigan en la carta. Ajusta los mínimos y las cantidades a los de tu cocina.
+
+## Antes de publicarla en internet
+
+- Ponla detrás de HTTPS y añade en el proxy un límite de peticiones a `POST /api/orders`: es pública y
+  cualquiera podría crear pedidos falsos.
+- `APP_API_KEY` también permite enviar mensajes de WhatsApp (`/send/text`). No la compartas con quien
+  solo deba gestionar pedidos; para eso haría falta un acceso por usuario.

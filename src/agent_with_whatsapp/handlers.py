@@ -22,6 +22,7 @@ from .config import Settings
 from .conversation import Handoff, MessageBuffer, Store
 from .evolution import EvolutionClient, IncomingMessage, WebhookEvent
 from .integrations.chatwoot import ChatwootClient
+from .shop import ShopStore, extract_customer
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +35,7 @@ class Context:
     store: Store
     handoff: Handoff
     buffer: MessageBuffer
+    shop: ShopStore
     agent: Agent | None = None
     chatwoot: ChatwootClient | None = None
 
@@ -93,11 +95,18 @@ async def _safe(handler: Callable[..., Awaitable[None]], *args: object) -> None:
 
 
 # ------------------------------------------------------------------
-# Handlers de ejemplo
+# Handlers incluidos
 # ------------------------------------------------------------------
 @on_message
 async def log_message(msg: IncomingMessage, ctx: Context) -> None:
     log.info("[%s] %s (%s): %s", msg.instance, msg.push_name, msg.number, msg.text or f"<{msg.message_type}>")
+
+
+@on_message
+async def save_customer(msg: IncomingMessage, ctx: Context) -> None:
+    """Crea o completa la ficha del cliente con cada mensaje, también si lo atiende un humano."""
+    if msg.phone and pipeline.is_customer_chat(msg, ctx.settings):
+        await ctx.shop.customer_wrote(msg.phone, (msg.push_name or "")[:80], extract_customer(msg.text))
 
 
 @on_event("connection.update")
