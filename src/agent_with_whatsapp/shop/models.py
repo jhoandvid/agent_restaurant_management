@@ -6,8 +6,11 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
-OrderStatus = Literal["nuevo", "preparando", "listo", "en_camino", "entregado", "cancelado"]
+# por_pagar: espera que el equipo confirme el pago; todavía no entra a cocina ni cuenta como venta
+OrderStatus = Literal["por_pagar", "nuevo", "preparando", "listo", "en_camino", "entregado", "cancelado"]
 Delivery = Literal["domicilio", "recoger"]
+# Vacío: el pedido no necesitaba pago anticipado
+PaymentState = Literal["", "pendiente", "en_revision", "rechazado", "validado"]
 
 
 def _clean_phone(value: object) -> object:
@@ -111,6 +114,7 @@ class OrderTracking(BaseModel):
     items: list[OrderLine]
     total: int
     created_at: datetime
+    payment: PaymentState = ""
 
 
 class Order(OrderTracking):
@@ -118,6 +122,14 @@ class Order(OrderTracking):
     phone: str
     address: str
     notes: str
+    payment_note: str = ""  # lo último que se le dijo al cliente sobre su pago
+
+    @property
+    def customer_can_change(self) -> bool:
+        """Con dinero de por medio (pagado o en revisión) o en cocina, lo decide una persona. Igual a CAN_CHANGE (store.py)."""
+        if self.status == "nuevo":
+            return self.payment != "validado"
+        return self.status == "por_pagar" and self.payment in ("pendiente", "rechazado")
 
 
 class OrderFilter(BaseModel):
@@ -143,6 +155,7 @@ class Summary(BaseModel):
     orders: int  # desde la fecha pedida, sin cancelados
     sales: int
     low_stock: int  # insumos en el mínimo o por debajo
+    payments: int = 0  # comprobantes por revisar
     attention: int = 0  # conversaciones que esperan a una persona
 
 

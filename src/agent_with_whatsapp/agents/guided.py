@@ -17,11 +17,19 @@ _YES = {"si", "sip", "dale", "ok", "okay", "claro", "listo", "correcto", "confir
 _NO = {"no", "otra", "otro", "cambiar", "diferente", "nueva"}
 _CHECKOUT = {"finalizar", "confirmar", "terminar", "pagar"}
 _MENU = {"menu", "carta", "productos", "precios", "venden", "ofrecen"}
+_PAYMENT = {"pago", "pagos", "pagar", "cuenta", "cuentas", "nequi", "daviplata", "bancolombia", "transferir", "transferencia", "comprobante"}
 _REMOVE = {"quita", "quitar", "quitame", "elimina", "eliminar", "borra", "borrar"}
 _FILLER = {"de", "del", "la", "el", "los", "las", "con", "y", "en", "a", "porcion"}
 STATUS = {
-    "nuevo": "recibido", "preparando": "en preparación", "listo": "listo", "en_camino": "en camino",
+    "por_pagar": "esperando el pago", "nuevo": "recibido", "preparando": "en preparación", "listo": "listo", "en_camino": "en camino",
     "entregado": "entregado", "cancelado": "cancelado",
+}
+
+
+PAYMENT_ANSWER = {
+    "pendiente": "Claro, aquí tienes los datos.",
+    "en_revision": "Ya tenemos tu comprobante y lo estamos revisando. Por si necesitas los datos otra vez:",
+    "rechazado": "Todavía no pudimos confirmar tu pago. Estos son los datos correctos:",
 }
 
 
@@ -123,7 +131,7 @@ class GuidedAgent:
         except InKitchen as exc:
             await desk.commit()
             return Reply(
-                text=f"Tu pedido #{exc.order.number} ya entró a cocina, así que lo tiene que revisar un encargado. "
+                text=f"Tu pedido #{exc.order.number} {exc.why}, así que lo tiene que revisar un encargado. "
                 "Ya le avisé y te responde por aquí.",
                 handoff=True, handoff_reason=turn.text.strip()[:300], case_kind=exc.kind, order_number=exc.order.number,
             )
@@ -143,7 +151,7 @@ class GuidedAgent:
         order = next((o for o in active if number and o.number == int(number[0])), None if number else next(iter(active), None))
         if order is None:
             return None
-        if order.status != "nuevo":
+        if not order.customer_can_change:
             raise InKitchen(order, "cambio")
         if turn.instance != WEB:
             return Reply(
@@ -164,6 +172,8 @@ class GuidedAgent:
         if "vaciar" in words:
             m.cart = {}
             return await self._show_menu(desk, "Listo, tu pedido quedó vacío. ¿Qué quieres pedir?")
+        if words & _PAYMENT and not m.cart and (order := await desk.ask_payment()):
+            return PAYMENT_ANSWER[order.payment]
         if re.search(r"\bmis pedidos\b|\bmi pedido\b|\bestado\b", text.lower()) and not words & _CHECKOUT:
             return await self._orders(desk)
         if words & _MENU:
@@ -289,13 +299,15 @@ class GuidedAgent:
             return f"Tu pedido cambió, revísalo de nuevo.\n\n{await self._next(desk)}"
         order = await desk.place(m.delivery or "recoger")
         desk.options = ["Mis pedidos"]
+        if desk.unpaid:
+            return f"¡Listo, {order.customer_name.split()[0]}! Ya anoté tu pedido #{order.number}."
         return f"¡Listo! Recibimos tu pedido #{order.number} por {money(order.total)}. Puedes preguntarme por él cuando quieras."
 
     async def _orders(self, desk: OrderDesk) -> str:
         orders = await desk.orders()
         if not orders:
             return await self._show_menu(desk, "Todavía no tienes pedidos aquí. ¿Qué te provoca?")
-        desk.options = ["Repetir último pedido", *(f"Cancelar pedido #{o.number}" for o in orders if o.status == "nuevo")][:4]
+        desk.options = ["Repetir último pedido", *(f"Cancelar pedido #{o.number}" for o in orders if o.customer_can_change)][:4]
         return "Tus pedidos:\n" + "\n".join(f"#{o.number}: {STATUS[o.status]}, {money(o.total)}" for o in orders)
 
     async def _cancel(self, desk: OrderDesk, text: str) -> str:
@@ -303,13 +315,13 @@ class GuidedAgent:
             order = await desk.cancel(int(number[0]))
             desk.options = ["Ver carta"]
             return f"Cancelé tu pedido #{order.number}."
-        open_orders = [o for o in await desk.orders() if o.status == "nuevo"]
+        open_orders = [o for o in await desk.orders() if o.customer_can_change]
         if open_orders:
             desk.options = [f"Cancelar pedido #{o.number}" for o in open_orders][:4]
             return "¿Cuál quieres cancelar?"
         if desk.memory.cart:
             desk.options = ["Vaciar", "Finalizar pedido"]
             return "Aún no has confirmado este pedido. ¿Lo vacío?"
-        if cooking := next((o for o in await desk.orders() if o.status not in ("nuevo", "entregado", "cancelado")), None):
+        if cooking := next((o for o in await desk.orders() if o.status not in ("entregado", "cancelado")), None):
             raise InKitchen(cooking, "cancelacion")
         return "No tienes pedidos que se puedan cancelar."

@@ -12,6 +12,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from .models import Delivery, Order, OrderFilter, OrderIn, OrderLine, OrderLineIn, Phone, Product, order_total
+from .payments import Chat, money, payment_text
 from .store import ProductsUnavailable, ShopStore, TotalChanged
 
 MAX_QUANTITY = 50
@@ -19,20 +20,17 @@ MAX_LINES = 50
 _phone = TypeAdapter(Phone)
 
 
-def money(value: int) -> str:
-    return "$" + f"{value:,}".replace(",", ".")
-
-
 class DeskError(Exception):
     """No se pudo hacer; el mensaje sirve tanto para el agente como para el cliente."""
 
 
 class InKitchen(DeskError):
-    """La cocina ya lo empezó: ni el cliente ni el bot pueden tocarlo, lo revisa un encargado."""
+    """La cocina ya lo empezó o hay un pago de por medio: ni el cliente ni el bot pueden tocarlo, lo revisa un encargado."""
 
     def __init__(self, order: Order, kind: Literal["cancelacion", "cambio"]) -> None:
         what = "cancelar" if kind == "cancelacion" else "cambiar"
-        super().__init__(f"El pedido #{order.number} ya entró a cocina: solo un encargado puede decidir si se puede {what}.")
+        self.why = "ya tiene un pago" if order.status in ("por_pagar", "nuevo") else "ya entró a cocina"
+        super().__init__(f"El pedido #{order.number} {self.why}: solo un encargado puede decidir si se puede {what}.")
         self.order = order
         self.kind = kind
 
@@ -82,6 +80,8 @@ class OrderDesk:
         self.options: list[str] = []
         self.placed: Order | None = None
         self.shown: Order | None = None  # pedido para enlazar en la web
+        self.chat: Chat | None = None  # por dónde avisarle al cliente sobre su pedido
+        self.unpaid: Order | None = None  # pedido cuyos datos de pago hay que mostrar (ver with_payment)
         self.send_menu = False  # el cliente quiere la carta: va en PDF
         self.off_topic = False  # el agente marcó el mensaje como ajeno al restaurante (ver conversation/spam.py)
         self.show_total = False  # el agente pidió mostrar el desglose: lo añade with_total
@@ -205,7 +205,7 @@ class OrderDesk:
                 address=address if delivery == "domicilio" else "", notes=notes,
                 items=[{"product_id": i.product_id, "quantity": i.quantity} for i in cart.lines],  # type: ignore[list-item]
                 expected_total=cart.total,
-            ))
+            ), self.chat)
         except ValidationError as exc:
             raise DeskError("Hay datos no válidos: revisa la dirección (máx. 200 letras) y la nota (máx. 300).") from exc
         except ProductsUnavailable as exc:
@@ -213,8 +213,21 @@ class OrderDesk:
         except TotalChanged as exc:
             raise DeskError("Un precio acaba de cambiar. Muestra el total de nuevo y espera a que lo acepte.") from exc
         self.placed, self.show_total = order, False
+        self.unpaid = order if order.status == "por_pagar" else None
         await self.remember(order)
         return order
+
+    async def ask_payment(self) -> Order | None:
+        """Muestra los datos de pago del último pedido que lo espera, si hay."""
+        self.unpaid = next((o for o in await self.orders(20) if o.status == "por_pagar"), None)
+        self.shown = self.unpaid or self.shown
+        return self.unpaid
+
+    async def with_payment(self, text: str, web: bool) -> str:
+        """Añade los datos de pago a la respuesta. Lo usan los canales, así salen aunque el agente falle."""
+        if self.unpaid is None:
+            return text
+        return f"{text}\n\n{payment_text(self.unpaid, await self.shop.payments.settings(), web)}"
 
     async def remember(self, order: Order) -> None:
         """Deja listos los datos para el próximo pedido y empieza un carrito nuevo."""
@@ -232,7 +245,7 @@ class OrderDesk:
 
     async def cancel(self, number: int) -> Order:
         order = await self._mine(number)
-        cancelled = await self.shop.set_status(order.id, "cancelado", only_from="nuevo")
+        cancelled = await self.shop.set_status(order.id, "cancelado", by_customer=True)
         if cancelled is None:
             raise await self._too_late(order, "cancelacion")
         return cancelled

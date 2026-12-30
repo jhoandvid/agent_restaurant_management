@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { admin } from "../api";
 import { ErrorText, Pager, StatusBadge } from "../components/ui";
-import { STATUSES, STATUS_LABEL, money, nextStep, when } from "../format";
+import { PAYMENT_LABEL, STATUSES, STATUS_LABEL, money, nextStep, when } from "../format";
 import type { Order, OrderPage, OrderStatus } from "../types";
 import { PageTitle, useSummary } from "./AdminLayout";
 import { OrderDrawer } from "./OrderDrawer";
@@ -142,8 +142,11 @@ export function OrdersPage() {
                     <td className="c-items">{order.items.map((i) => `${i.quantity} × ${i.name}`).join(", ")}</td>
                     <td className="c-delivery">{order.delivery === "domicilio" ? "Domicilio" : "Recoger"}</td>
                     <td className="c-total num"><strong>{money(order.total)}</strong></td>
-                    <td className="c-status"><StatusBadge status={order.status} /></td>
+                    <td className="c-status"><StatusBadge status={order.status} />{order.status === "por_pagar" && <small className={order.payment === "en_revision" ? "waiting" : "muted"}>{PAYMENT_LABEL[order.payment]}</small>}</td>
                     <td className="c-action">
+                      {order.payment === "en_revision" && order.status === "por_pagar" && (
+                        <button type="button" className="button small primary" aria-label={`Revisar pago del pedido ${order.number}`} onClick={(event) => { event.stopPropagation(); update.reset(); setSelected(order); }}>Revisar pago</button>
+                      )}
                       {next && (
                         <button
                           type="button"

@@ -65,7 +65,7 @@ make web       # compila; solo hace falta si corres la app fuera de docker
 | GET / PUT | `/api/admin/products/{id}/recipe` | Ver / reemplazar la receta: `{"items": [{"ingredient_id": 1, "quantity": 150}]}` |
 
 Las rutas `/api/admin` exigen el header `X-API-Key: $APP_API_KEY`.
-Estados: `nuevo`, `preparando`, `listo`, `en_camino`, `entregado`, `cancelado`.
+Estados: `por_pagar` (solo con pago anticipado), `nuevo`, `preparando`, `listo`, `en_camino`, `entregado`, `cancelado`.
 
 ```bash
 curl -X POST localhost:7400/api/orders -H 'Content-Type: application/json' -d '{
@@ -100,6 +100,31 @@ el formulario del carrito ya viene lleno. El cliente puede borrar todo con el bo
 
 **Privacidad.** La web no comprueba de quién es un teléfono: si alguien escribe el de otra persona, el bot no le muestra
 la dirección ni los pedidos de ese número. En WhatsApp el número sí está verificado y se usa la ficha del cliente.
+
+## Pago anticipado
+
+Se configura en `/panel/pagos`: cuentas (medio, número y titular) e indicaciones. Mientras esté apagado o sin cuentas, los
+pedidos entran directo como `nuevo`.
+
+1. Al confirmar, el pedido queda `por_pagar` y el cliente recibe el valor y las cuentas. Ese texto lo escribe el código, no el bot.
+2. El cliente envía el comprobante (foto, captura o PDF, máx. 5 MB) por WhatsApp o en la página de su pedido.
+3. Con `ANTHROPIC_API_KEY`, Claude copia los datos de la imagen y el código compara valor, quien recibe, si está completada y
+   si ya se usó en otro pedido. Si algo no cuadra, se le dice al cliente qué. Sin la clave, queda para revisarlo a mano.
+4. Alguien del equipo abre el pedido y toca **Pago validado**: entra como `nuevo` y el cliente recibe el agradecimiento. Con
+   **No coincide** se le envía el motivo.
+
+- Una captura se puede falsificar: valida solo cuando veas el dinero en la cuenta. Nada se aprueba automáticamente.
+- Un pedido `por_pagar` no cuenta como venta ni se puede preparar. El cliente lo puede editar o cancelar mientras no haya un
+  comprobante en revisión; después lo decide un encargado.
+- Si el bot está callado en ese chat (caso abierto, chat tomado o pausa), el comprobante no se registra: míralo en WhatsApp y
+  valida desde el pedido, que también permite hacerlo sin comprobante.
+
+| Método | Ruta | Uso |
+|---|---|---|
+| GET / PUT | `/api/admin/payment-settings` | Ver / guardar cuentas |
+| GET | `/api/admin/orders/{id}/receipts`, `/api/admin/receipts/{id}/file` | Comprobantes |
+| POST | `/api/admin/orders/{id}/payment` | `{"approved": true, "total": 55000}` o `{"approved": false, "total": 55000, "reason": "…"}` |
+| GET / POST | `/api/orders/{id}/payment`, `/api/orders/{id}/receipt` | Solo desde el navegador donde se hizo el pedido |
 
 ## Conversaciones y casos
 

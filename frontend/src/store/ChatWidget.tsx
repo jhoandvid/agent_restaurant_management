@@ -162,7 +162,7 @@ function Chat({ cart, count, total, change, replaceCart, onClose }: Props & { on
               </ul>
             )}
             {bubble.order && (
-              <Link className="last-order" to={`/pedido/${bubble.order.id}`}>Seguir el pedido #{bubble.order.number} <ArrowRight size={18} /></Link>
+              <Link className="last-order" to={`/pedido/${bubble.order.id}`}>{bubble.order.status === "por_pagar" ? "Pagar" : "Seguir"} el pedido #{bubble.order.number} <ArrowRight size={18} /></Link>
             )}
           </div>
         ))}

@@ -12,6 +12,7 @@ import contextlib
 import logging
 from typing import TYPE_CHECKING
 
+from . import payments
 from .agents.base import Reply, Turn, render_message
 from .conversation.cases import bot_history, count_message, is_attended, open_case
 from .evolution.client import EvolutionError
@@ -95,6 +96,7 @@ async def process_batch(key: str, msgs: list[IncomingMessage], ctx: "Context") -
         )
         # Sin teléfono (LID) la conversación se recuerda igual, pero como no verificada
         turn.desk = await OrderDesk.open(ctx.shop, f"wa:{last.phone or chat_id}", last.phone)
+        turn.desk.chat = (instance, chat_id)
         if last.phone:
             turn.customer = await ctx.shop.customer(last.phone)
             turn.orders = (await ctx.shop.orders(OrderFilter(phone=last.phone, limit=3))).items
@@ -102,7 +104,7 @@ async def process_batch(key: str, msgs: list[IncomingMessage], ctx: "Context") -
         _background(ctx.evolution.send_presence(chat_id, "composing", delay=3000, instance=instance))
 
         assert ctx.agent is not None
-        reply = await ctx.agent.reply(turn)
+        reply = await payments.from_whatsapp(ctx, turn) or await ctx.agent.reply(turn)
         if reply and reply.customer and last.phone:
             await _save_customer(last.phone, reply.customer, ctx)
         sent_id, sent_text = await _deliver(reply, turn, ctx)
@@ -149,7 +151,7 @@ async def _deliver(reply: Reply | None, turn: Turn, ctx: "Context") -> tuple[str
                 turn.desk.products = []  # ya van en el PDF
             else:
                 log.warning("No está carta.pdf: la carta se envía escrita")
-        text += _as_text(turn.desk)
+        text = await turn.desk.with_payment(text + _as_text(turn.desk), web=False)
     sent_id = None
     if text:
         await ctx.handoff.expect_bot_message(turn.instance, turn.chat_id, text)

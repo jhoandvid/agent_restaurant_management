@@ -1,4 +1,4 @@
-import type { CaseKind, Conversation, ConversationState, Customer, Ingredient, OrderStatus, OrderTracking, Unit } from "./types";
+import type { CaseKind, Conversation, ConversationState, Customer, Ingredient, OrderStatus, OrderTracking, PaymentState, Unit } from "./types";
 
 const pesos = new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 });
 const dateTime = new Intl.DateTimeFormat("es-CO", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
@@ -18,6 +18,7 @@ export const whatsapp = (phone: string) => `https://wa.me/${phone}`;
 export const customerName = (customer: Customer) => customer.name || customer.whatsapp_name || customer.phone;
 
 export const STATUS_LABEL: Record<OrderStatus, string> = {
+  por_pagar: "Por pagar",
   nuevo: "Nuevo",
   preparando: "Preparando",
   listo: "Listo",
@@ -25,13 +26,26 @@ export const STATUS_LABEL: Record<OrderStatus, string> = {
   entregado: "Entregado",
   cancelado: "Cancelado",
 };
+export const PAYMENT_LABEL: Record<PaymentState, string> = {
+  "": "",
+  pendiente: "Esperando comprobante",
+  en_revision: "Comprobante por revisar",
+  rechazado: "No coincide",
+  validado: "Validado",
+};
+/** Sin pagar: solo se puede cancelar o validar el pago. */
+export const unpaid = (order: Pick<OrderTracking, "payment">) => order.payment !== "" && order.payment !== "validado";
+/** Misma regla que el servidor (Order.customer_can_change). */
+export const customerCanChange = (order: OrderTracking) =>
+  order.status === "nuevo" ? order.payment !== "validado" : order.status === "por_pagar" && order.payment !== "en_revision";
 export const STATUSES = Object.keys(STATUS_LABEL) as OrderStatus[];
 
 /** Recorrido normal de un pedido: para recoger no pasa por "en camino". */
-export function steps(order: Pick<OrderTracking, "delivery">): OrderStatus[] {
-  return order.delivery === "domicilio"
+export function steps(order: Pick<OrderTracking, "delivery" | "payment">): OrderStatus[] {
+  const path: OrderStatus[] = order.delivery === "domicilio"
     ? ["nuevo", "preparando", "listo", "en_camino", "entregado"]
     : ["nuevo", "preparando", "listo", "entregado"];
+  return order.payment ? ["por_pagar", ...path] : path;
 }
 
 const ACTION: Partial<Record<OrderStatus, string>> = {
@@ -42,6 +56,7 @@ const ACTION: Partial<Record<OrderStatus, string>> = {
 };
 
 export function nextStep(order: OrderTracking): { status: OrderStatus; label: string } | null {
+  if (order.status === "por_pagar") return null; // entra al validar el pago
   const path = steps(order);
   const index = path.indexOf(order.status);
   const status = index >= 0 ? path[index + 1] : undefined;

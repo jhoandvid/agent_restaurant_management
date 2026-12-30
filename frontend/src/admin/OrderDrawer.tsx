@@ -1,7 +1,8 @@
 import { MessageCircle } from "lucide-react";
 import { Drawer, ErrorText, StatusBadge } from "../components/ui";
-import { STATUSES, STATUS_LABEL, money, nextStep, whatsapp, when } from "../format";
+import { STATUSES, STATUS_LABEL, money, nextStep, unpaid, whatsapp, when } from "../format";
 import type { Order, OrderStatus } from "../types";
+import { PaymentReview } from "./PaymentReview";
 
 interface Props {
   order: Order;
@@ -29,13 +30,14 @@ export function OrderDrawer({ order, busy, error, onStatus, onClose }: Props) {
         ))}
       </ul>
       <p className="total"><span>Total</span><strong>{money(order.total)}</strong></p>
+      {order.payment && <PaymentReview order={order} />}
       <div className="form">
         <ErrorText error={error} />
         {next && <button type="button" className="button primary wide" disabled={busy} onClick={() => onStatus(next.status)}>{next.label}</button>}
         <label>
           Cambiar estado
           <select value={order.status} disabled={busy} onChange={(e) => onStatus(e.target.value as OrderStatus)}>
-            {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
+            {STATUSES.filter((s) => s === order.status || s === "cancelado" || (s === "por_pagar") === unpaid(order)).map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
           </select>
         </label>
       </div>

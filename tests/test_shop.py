@@ -70,7 +70,7 @@ def test_admin_filters_searches_and_paginates_orders(client):
     counts = client.get("/api/admin/orders?status=nuevo", headers=ADMIN).json()["counts"]
     assert counts == {"nuevo": 2, "cancelado": 1}
     summary = client.get("/api/admin/summary?since=2020-01-01T00:00:00Z", headers=ADMIN).json()
-    assert summary == {"active": 2, "orders": 2, "sales": 2 * 55000, "low_stock": len(DEMO_INGREDIENTS), "attention": 0}
+    assert summary == {"active": 2, "orders": 2, "sales": 2 * 55000, "low_stock": len(DEMO_INGREDIENTS), "attention": 0, "payments": 0}
 
 
 def test_order_uses_menu_prices_and_hides_personal_data(client):

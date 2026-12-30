@@ -4,11 +4,10 @@ from typing import Literal, Protocol, runtime_checkable
 
 from ..evolution.schemas import IncomingMessage
 from ..shop import Customer, CustomerData, Order, OrderDesk
+from ..shop.session import WEB as WEB  # Turn.instance del chat de la página
 
 Role = Literal["user", "assistant", "human"]
 CaseKind = Literal["cancelacion", "cambio", "reclamo", "humano"]
-
-WEB = "@web"  # Turn.instance del chat de la página
 
 
 @dataclass(frozen=True)

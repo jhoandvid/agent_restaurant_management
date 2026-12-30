@@ -225,9 +225,9 @@ async def test_price_changed_while_placing(monkeypatch):
     await desk.quote()
     create = shop.create_order
 
-    async def late(data):
+    async def late(data, chat):
         await shop.update_product(1, {"price": 99000})
-        return await create(data)
+        return await create(data, chat)
 
     monkeypatch.setattr(shop, "create_order", late)
     with pytest.raises(DeskError, match="acaba de cambiar"):

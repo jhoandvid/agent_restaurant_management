@@ -54,6 +54,9 @@ Revisión hecha el 2026-11-26 sobre Evolution API v2.3.8, Chatwoot v4.20.1 y la 
 11. **El chat de la web (`/api/chat`) es público.** Límites: 30 mensajes cada 5 minutos por sesión y `WEB_CHAT_DAILY_LIMIT`
     mensajes al día con Claude. Quien borre la cookie estrena sesión: pon también un límite por IP en el proxy.
 
+12. **Los comprobantes de pago** (tabla `payment_receipts`) traen datos bancarios de tus clientes. Solo se ven con la clave del
+    panel y, con `ANTHROPIC_API_KEY`, se envían a la API de Anthropic para leerlos. No se borran solos.
+
 ## Si vas a desplegar en un servidor
 
 - Pon HTTPS (proxy inverso) delante de Chatwoot y, si hace falta, de la app (`/webhook/evolution`).

@@ -13,6 +13,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from redis.asyncio import Redis
 
@@ -23,6 +24,9 @@ from .conversation import Handoff, MessageBuffer, SpamGuard, Store
 from .evolution import EvolutionClient, IncomingMessage, WebhookEvent
 from .integrations.chatwoot import ChatwootClient
 from .shop import ShopStore, extract_customer
+
+if TYPE_CHECKING:
+    from .payments import ReceiptReader
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +43,7 @@ class Context:
     shop: ShopStore
     agent: Agent | None = None
     chatwoot: ChatwootClient | None = None
+    receipts: "ReceiptReader | None" = None  # None: los comprobantes se revisan solo a mano
 
 
 MessageHandler = Callable[[IncomingMessage, Context], Awaitable[None]]

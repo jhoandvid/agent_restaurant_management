@@ -73,6 +73,7 @@ textarea { resize: vertical; }
 .stepper button:hover:enabled { background: #e4ebe6; }
 .stepper span { min-width: 24px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
 .badge { display: inline-block; padding: 3px 10px; border-radius: 7px; font-size: .88rem; font-weight: 600; white-space: nowrap; }
+.badge.por_pagar { background: #e8e0f7; color: #45307a; }
 .badge.nuevo { background: #ffe39a; color: #4f3900; }
 .badge.preparando { background: #ffd9c4; color: #7a2c08; }
 .badge.listo { background: #cfeed9; color: #0f5130; }
@@ -337,3 +338,27 @@ textarea { resize: vertical; }
   .search { max-width: none; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::backdrop { animation: none !important; transition: none !important; } }
+
+/* ---------------- Pagos ---------------- */
+.payment-review, .payment { display: grid; gap: 14px; margin: 20px 0; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); }
+.payment-review .details { margin: 0; }
+.receipts, .accounts { display: grid; gap: 16px; list-style: none; padding: 0; }
+.receipt { display: grid; gap: 10px; }
+.receipt + .receipt { padding-top: 16px; border-top: 1px solid var(--line); }
+.receipt-image img { display: block; width: 100%; max-height: 360px; object-fit: contain; border-radius: 10px; background: #f1f3f2; }
+.receipt-loading { height: 200px; border-radius: 10px; }
+.receipt-issue, .receipt-ok { display: flex; align-items: flex-start; gap: 8px; font-weight: 600; overflow-wrap: anywhere; }
+.receipt-issue { color: var(--danger); }
+.receipt-ok { color: #0f5130; }
+.receipt-issue svg, .receipt-ok svg { flex: none; margin-top: 4px; }
+.accounts li { display: grid; gap: 2px; padding: 12px 14px; border-radius: 10px; background: #f1f3f2; overflow-wrap: anywhere; }
+.accounts strong { font-size: 1.15rem; user-select: all; }
+.payment-note { padding: 12px 14px; border-radius: 10px; background: #fff3cf; white-space: pre-line; overflow-wrap: anywhere; }
+.payment-note.validado { background: #cfeed9; color: #0f5130; }
+.payment-note.rechazado { background: #fbdcda; color: #6f140f; }
+.upload { position: relative; cursor: pointer; }
+.upload:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+.payment-settings { max-width: 640px; margin-top: 20px; padding: 20px; }
+.account { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
+.account label { display: grid; gap: 6px; font-weight: 600; font-size: .94rem; }
+.account .icon-button { justify-self: end; }

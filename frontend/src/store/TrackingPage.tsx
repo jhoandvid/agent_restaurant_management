@@ -6,10 +6,12 @@ import { ErrorText } from "../components/ui";
 import { money, steps, when } from "../format";
 import { useMyOrders } from "./MyOrdersPage";
 import { OrderActions } from "./OrderActions";
+import { OrderPayment } from "./OrderPayment";
 import type { OrderStatus, OrderTracking } from "../types";
 
 /** Estados como los lee el cliente. */
 export const STEP: Record<OrderStatus, string> = {
+  por_pagar: "Esperando el pago",
   nuevo: "Pedido recibido",
   preparando: "En preparación",
   listo: "Listo",
@@ -51,12 +53,13 @@ export function TrackingPage() {
                   {path.map((step, i) => (
                     <li key={step} className={i < current || finished(order.status) ? "done" : i === current ? "current" : ""} aria-current={i === current ? "step" : undefined}>
                       <span className="dot">{(i < current || finished(order.status)) && <Check size={16} />}</span>
-                      {STEP[step]}
+                      {step === "por_pagar" && order.payment === "validado" ? "Pago confirmado" : STEP[step]}
                     </li>
                   ))}
                 </ol>
               )}
             </div>
+            {mine && order.payment && order.status !== "cancelado" && !finished(order.status) && <OrderPayment order={order} />}
             <ul className="lines">
               {order.items.map((item) => (
                 <li key={`${item.product_id}-${item.price}`}><span>{item.quantity} × {item.name}</span><span>{money(item.price * item.quantity)}</span></li>

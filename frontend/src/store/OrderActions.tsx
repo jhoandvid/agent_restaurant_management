@@ -3,7 +3,7 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { ApiError, api, useStore } from "../api";
 import { ErrorText } from "../components/ui";
-import { money } from "../format";
+import { customerCanChange, money } from "../format";
 import type { OrderTracking, Product } from "../types";
 import { Quantity } from "./StorePage";
 import { finished } from "./TrackingPage";
@@ -27,13 +27,13 @@ export function OrderActions({ order }: { order: OrderTracking }) {
   });
 
   if (order.status === "cancelado") return null;
-  if (order.status !== "nuevo") {
+  if (!customerCanChange(order)) {
     return <><ErrorText error={cancel.error ?? edit.error} /><Help order={order} /></>;
   }
   if (editing) return <Editor order={order} busy={edit.isPending} error={edit.error} onSave={edit.mutate} onClose={() => { edit.reset(); setEditing(false); }} />;
   return (
     <section className="order-actions">
-      <p className="muted">Puedes cambiarlo o cancelarlo mientras la cocina no lo empiece.</p>
+      <p className="muted">{order.status === "por_pagar" ? "Puedes cambiarlo o cancelarlo antes de pagar." : "Puedes cambiarlo o cancelarlo mientras la cocina no lo empiece."}</p>
       <ErrorText error={cancel.error} />
       <div className="row">
         <button type="button" className="button primary" onClick={() => setEditing(true)}>Editar pedido</button>
@@ -121,7 +121,7 @@ function Help({ order }: { order: OrderTracking }) {
   if (!open) {
     return (
       <section className="order-actions">
-        {!done && <p className="muted">La cocina ya empezó tu pedido: un encargado debe revisar cualquier cambio.</p>}
+        {!done && <p className="muted">{order.status === "por_pagar" || order.status === "nuevo" ? "Tu pedido ya tiene un pago" : "La cocina ya empezó tu pedido"}: un encargado debe revisar cualquier cambio.</p>}
         <button type="button" className="button" onClick={() => setOpen(true)}>{done ? "Reportar un problema" : "Pedir cambio o cancelación"}</button>
       </section>
     );

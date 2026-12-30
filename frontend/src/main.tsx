@@ -8,6 +8,7 @@ import { AdminLayout } from "./admin/AdminLayout";
 import { ConversationsPage } from "./admin/ConversationsPage";
 import { CustomersPage } from "./admin/CustomersPage";
 import { InventoryPage } from "./admin/InventoryPage";
+import { PaymentsPage } from "./admin/PaymentsPage";
 import { OrdersPage } from "./admin/OrdersPage";
 import { ProductsPage } from "./admin/ProductsPage";
 import { ApiError } from "./api";
@@ -38,6 +39,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="conversaciones" element={<ConversationsPage />} />
             <Route path="clientes" element={<CustomersPage />} />
             {SHOW_INVENTORY && <Route path="inventario" element={<InventoryPage />} />}
+            <Route path="pagos" element={<PaymentsPage />} />
             <Route path="productos" element={<ProductsPage />} />
             <Route path="*" element={<Navigate to="/panel" replace />} />
           </Route>

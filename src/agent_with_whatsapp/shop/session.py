@@ -8,6 +8,7 @@ import secrets
 
 from fastapi import Request, Response
 
+WEB = "@web"  # "instancia" de los chats de la página
 COOKIE = "visitor"
 _MAX_AGE = 180 * 24 * 3600
 

@@ -19,7 +19,7 @@ from .models import (
     Customer, CustomerFilter, CustomerPage, CustomerPatch, Order, OrderFilter, OrderIn, OrderItemsIn, OrderPage, OrderTracking,
     Product, ProductIn, ProductPatch, StatusIn, Summary,
 )
-from .session import current_visitor, ensure_visitor
+from .session import WEB, current_visitor, ensure_visitor
 from .store import ProductsUnavailable, ShopStore, TotalChanged
 
 log = logging.getLogger(__name__)
@@ -44,7 +44,7 @@ def _shop(request: Request) -> ShopStore:
 Shop = Annotated[ShopStore, Depends(_shop)]
 
 
-def _image_type(data: bytes) -> str | None:
+def file_type(data: bytes) -> str | None:
     """Mira el contenido, no lo que declare el navegador (un SVG podría traer scripts)."""
     if data.startswith(b"\xff\xd8\xff"):
         return "image/jpeg"
@@ -52,7 +52,18 @@ def _image_type(data: bytes) -> str | None:
         return "image/png"
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image/webp"
+    if data.startswith(b"%PDF-"):
+        return "application/pdf"
     return None
+
+
+async def read_upload(request: Request, what: str) -> bytes:
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > MAX_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail=f"{what} no puede pesar más de 5 MB")
+    return bytes(data)
 
 
 def _found[T](value: T | None) -> T:
@@ -113,8 +124,9 @@ def create_router(restaurant_name: str, require_api_key: Callable[..., None]) ->
 
     @router.post("/api/orders", status_code=201, response_model=OrderTracking)
     async def create_order(body: OrderIn, shop: Shop, request: Request, response: Response) -> Any:
+        key = ensure_visitor(request, response)
         try:
-            order = await shop.create_order(body)
+            order = await shop.create_order(body, (WEB, key))
         except ProductsUnavailable as exc:
             raise HTTPException(
                 status_code=409,
@@ -127,7 +139,7 @@ def create_router(restaurant_name: str, require_api_key: Callable[..., None]) ->
             ) from exc
         try:
             # El navegador recuerda los datos para el próximo pedido y para el chat
-            await (await OrderDesk.open(shop, ensure_visitor(request, response))).remember(order)
+            await (await OrderDesk.open(shop, key)).remember(order)
         except Exception:  # el pedido ya está hecho
             log.exception("No se pudo guardar la sesión web")
         return order
@@ -180,15 +192,11 @@ def create_router(restaurant_name: str, require_api_key: Callable[..., None]) ->
     @admin.put("/products/{product_id}/image")
     async def upload_image(product_id: ProductId, request: Request, shop: Shop) -> Product:
         """El cuerpo es el archivo tal cual (JPG, PNG o WebP)."""
-        data = bytearray()
-        async for chunk in request.stream():
-            data += chunk
-            if len(data) > MAX_IMAGE_BYTES:
-                raise HTTPException(status_code=413, detail="La foto no puede pesar más de 5 MB")
-        mime = _image_type(bytes(data[:16]))
-        if mime is None:
+        data = await read_upload(request, "La foto")
+        mime = file_type(data)
+        if mime is None or not mime.startswith("image/"):
             raise HTTPException(status_code=415, detail="La foto debe ser JPG, PNG o WebP")
-        return _found(await shop.set_image(product_id, mime, bytes(data)))
+        return _found(await shop.set_image(product_id, mime, data))
 
     @admin.get("/orders")
     async def list_orders(shop: Shop, filters: Annotated[OrderFilter, Query()]) -> OrderPage:
@@ -205,7 +213,11 @@ def create_router(restaurant_name: str, require_api_key: Callable[..., None]) ->
 
     @admin.patch("/orders/{order_id}")
     async def update_order(order_id: str, body: StatusIn, shop: Shop) -> Order:
-        return _found(await shop.set_status(order_id, body.status))
+        _found(await shop.order(order_id))
+        order = await shop.set_status(order_id, body.status)
+        if order is None:
+            raise HTTPException(status_code=409, detail="Primero valida el pago: así el pedido entra a cocina.")
+        return order
 
     @admin.get("/customers")
     async def list_customers(shop: Shop, filters: Annotated[CustomerFilter, Query()]) -> CustomerPage:

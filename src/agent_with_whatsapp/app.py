@@ -21,6 +21,7 @@ from .config import get_settings
 from .evolution import EvolutionClient, EvolutionError, WebhookEvent
 from .shop import MemoryShop, PostgresShop, create_router
 from .shop.routes import WEB_DIR
+from .payments import ReceiptReader, create_payments_router
 
 settings = get_settings()
 logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -83,6 +84,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         agent=agent,
         chatwoot=chatwoot,
         shop=app.state.shop,
+        receipts=ReceiptReader(settings) if settings.anthropic_api_key else None,
     )
     app.state.ctx = ctx
     app.state.web_chat = web_chat = webchat.WebChat(settings)
@@ -114,6 +116,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await agent.close()
     if web_chat.agent and hasattr(web_chat.agent, "close"):
         await web_chat.agent.close()
+    if ctx.receipts:
+        await ctx.receipts.close()
     await store.close()
     await evolution.close()
     await redis.aclose()
@@ -161,6 +165,7 @@ app.include_router(create_router(settings.restaurant_name, require_api_key))
 app.include_router(create_inbox_router(require_api_key))
 app.include_router(webchat.router)
 app.include_router(webchat.orders_router)
+app.include_router(create_payments_router(require_api_key))
 app.mount("/static", StaticFiles(directory=WEB_DIR / "static", check_dir=False), name="static")
 
 

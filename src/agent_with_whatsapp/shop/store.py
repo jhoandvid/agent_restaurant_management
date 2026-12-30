@@ -13,8 +13,10 @@ import asyncpg
 from .inventory import Inventory, MemoryInventory, PostgresInventory
 from .models import (
     Customer, CustomerData, CustomerFilter, CustomerPage, Order, OrderFilter, OrderIn, OrderLine, OrderLineIn, OrderPage, OrderStatus,
+    PaymentState,
     Product, ProductIn, Summary, order_total,
 )
+from .payments import SCHEMA as PAYMENTS_SCHEMA, UNPAID, Chat, MemoryPayments, Payments, PaymentSettings, PostgresPayments
 from .seed import DEMO_PRODUCTS
 
 SCHEMA = """
@@ -64,8 +66,8 @@ CREATE TABLE IF NOT EXISTS chat_state (
 
 # El historial sale de orders por teléfono: no se guardan totales que puedan desactualizarse
 CUSTOMERS = """
-SELECT c.*, count(o.id) FILTER (WHERE o.status <> 'cancelado') AS orders,
-    coalesce(sum(o.total) FILTER (WHERE o.status <> 'cancelado'), 0)::bigint AS spent,
+SELECT c.*, count(o.id) FILTER (WHERE o.status NOT IN ('cancelado', 'por_pagar')) AS orders,
+    coalesce(sum(o.total) FILTER (WHERE o.status NOT IN ('cancelado', 'por_pagar')), 0)::bigint AS spent,
     max(o.created_at) AS last_order_at
 FROM customers c LEFT JOIN orders o ON o.phone = c.phone
 """
@@ -91,18 +93,20 @@ class TotalChanged(Exception):
 class ShopStore(Protocol):
     @property
     def inventory(self) -> Inventory: ...
+    @property
+    def payments(self) -> Payments: ...
     async def products(self, only_available: bool = False) -> list[Product]: ...
     async def add_product(self, data: ProductIn) -> Product: ...
     async def update_product(self, product_id: int, changes: dict[str, Any]) -> Product | None: ...
     async def delete_product(self, product_id: int) -> bool: ...
     async def set_image(self, product_id: int, mime: str, data: bytes) -> Product | None: ...
     async def image(self, product_id: int) -> tuple[str, bytes] | None: ...
-    async def create_order(self, data: OrderIn) -> Order: ...
+    async def create_order(self, data: OrderIn, chat: Chat | None = None) -> Order: ...
     async def orders(self, filters: OrderFilter) -> OrderPage: ...
     async def summary(self, since: datetime) -> Summary: ...
     async def order(self, order_id: str) -> Order | None: ...
     async def set_status(
-        self, order_id: str, status: OrderStatus, only_from: OrderStatus | None = None
+        self, order_id: str, status: OrderStatus, by_customer: bool = False
     ) -> Order | None: ...
     async def edit_order(self, order_id: str, items: list[OrderLineIn]) -> Order | None: ...
     async def customer_wrote(self, phone: str, whatsapp_name: str, data: CustomerData) -> None: ...
@@ -130,6 +134,10 @@ def _priced(data: OrderIn, products: Iterable[Product]) -> tuple[list[OrderLine]
     if total != data.expected_total:
         raise TotalChanged(total)
     return lines, total
+
+
+def _start(total: int, settings: PaymentSettings) -> tuple[OrderStatus, PaymentState]:
+    return ("por_pagar", "pendiente") if settings.active and total else ("nuevo", "")
 
 
 def _edited(old: list[OrderLine], items: list[OrderLineIn], products: Iterable[Product]) -> list[OrderLine]:
@@ -162,6 +170,17 @@ def _edited(old: list[OrderLine], items: list[OrderLineIn], products: Iterable[P
 
 
 FINISHED = ("entregado", "cancelado")
+NOT_SOLD = ("cancelado", "por_pagar")
+
+# Igual a Order.customer_can_change
+CAN_CHANGE = (
+    "((status = 'nuevo' AND payment <> 'validado') OR (status = 'por_pagar' AND payment IN ('pendiente', 'rechazado')))"
+)
+
+
+def _status_allowed(order: Order, status: OrderStatus) -> bool:
+    """Un pedido sin pagar solo se puede cancelar: para que entre hay que validar el pago."""
+    return status == "cancelado" or (status == "por_pagar") == (order.payment in UNPAID)
 
 
 def _search_terms(q: str) -> tuple[str, str, str]:
@@ -186,6 +205,7 @@ class PostgresShop:
     def __init__(self, pool: asyncpg.Pool) -> None:
         self.pool = pool
         self.inventory = PostgresInventory(pool)
+        self.payments = PostgresPayments(pool, self._order)
 
     @classmethod
     async def create(cls, pool: asyncpg.Pool) -> "PostgresShop":
@@ -197,6 +217,7 @@ class PostgresShop:
                 for product in DEMO_PRODUCTS:
                     await shop._insert(conn, product)
             await shop.inventory.create_tables(conn)
+            await conn.execute(PAYMENTS_SCHEMA)
         return shop
 
     async def _insert(self, conn: Any, data: ProductIn) -> Product:
@@ -243,17 +264,19 @@ class PostgresShop:
         row = await self.pool.fetchrow("SELECT mime, data FROM product_images WHERE product_id = $1", product_id)
         return (row["mime"], row["data"]) if row else None
 
-    async def create_order(self, data: OrderIn) -> Order:
+    async def create_order(self, data: OrderIn, chat: Chat | None = None) -> Order:
         rows = await self.pool.fetch(
             "SELECT * FROM products WHERE id = ANY($1::bigint[])", [i.product_id for i in data.items]
         )
         lines, total = _priced(data, [Product(**r) for r in rows])
+        status, payment = _start(total, await self.payments.settings())
+        instance, chat_id = chat or (None, None)
         async with self.pool.acquire() as conn, conn.transaction():
             row = await conn.fetchrow(
-                "INSERT INTO orders (id, customer_name, phone, delivery, address, notes, items, total) "
-                "VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8) RETURNING *",
+                "INSERT INTO orders (id, customer_name, phone, delivery, address, notes, items, total, status, payment, "
+                "chat_instance, chat_id) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12) RETURNING *",
                 uuid.uuid4().hex, data.customer_name, data.phone, data.delivery, data.address, data.notes,
-                json.dumps([line.model_dump() for line in lines]), total,
+                json.dumps([line.model_dump() for line in lines]), total, status, payment, instance, chat_id,
             )
             # La web no comprueba de quién es el teléfono: solo completa lo que falte, nunca reemplaza
             await conn.execute(
@@ -287,10 +310,10 @@ class PostgresShop:
     async def summary(self, since: datetime) -> Summary:
         row = await self.pool.fetchrow(
             "SELECT count(*) FILTER (WHERE status <> ALL($2::text[])) AS active, "
-            "count(*) FILTER (WHERE created_at >= $1 AND status <> 'cancelado') AS orders, "
-            "coalesce(sum(total) FILTER (WHERE created_at >= $1 AND status <> 'cancelado'), 0)::bigint AS sales "
-            "FROM orders",
-            since, list(FINISHED),
+            "count(*) FILTER (WHERE created_at >= $1 AND status <> ALL($3::text[])) AS orders, "
+            "coalesce(sum(total) FILTER (WHERE created_at >= $1 AND status <> ALL($3::text[])), 0)::bigint AS sales, "
+            "count(*) FILTER (WHERE status = 'por_pagar' AND payment = 'en_revision') AS payments FROM orders",
+            since, [*FINISHED, "por_pagar"], list(NOT_SOLD),
         )
         return Summary(**row, low_stock=await self.inventory.low_count())
 
@@ -299,12 +322,13 @@ class PostgresShop:
         return self._order(row) if row else None
 
     async def set_status(
-        self, order_id: str, status: OrderStatus, only_from: OrderStatus | None = None
+        self, order_id: str, status: OrderStatus, by_customer: bool = False
     ) -> Order | None:
         async with self.pool.acquire() as conn, conn.transaction():
             row = await conn.fetchrow(
-                "UPDATE orders SET status = $2 WHERE id = $1 AND ($3::text IS NULL OR status = $3) RETURNING *",
-                order_id, status, only_from,
+                f"UPDATE orders SET status = $2 WHERE id = $1 AND (NOT $3 OR {CAN_CHANGE}) "
+                "AND ($2 = 'cancelado' OR ($2 = 'por_pagar') = (payment = ANY($4::text[]))) RETURNING *",
+                order_id, status, by_customer, list(UNPAID),
             )
             if row is None:
                 return None
@@ -313,9 +337,9 @@ class PostgresShop:
         return order
 
     async def edit_order(self, order_id: str, items: list[OrderLineIn]) -> Order | None:
-        """None si ya no está en "nuevo". Bloquea la fila: la cocina no puede empezarlo a mitad del cambio."""
+        """None si el cliente ya no puede cambiarlo. Bloquea la fila: la cocina no puede empezarlo a mitad del cambio."""
         async with self.pool.acquire() as conn, conn.transaction():
-            row = await conn.fetchrow("SELECT * FROM orders WHERE id = $1 AND status = 'nuevo' FOR UPDATE", order_id)
+            row = await conn.fetchrow(f"SELECT * FROM orders WHERE id = $1 AND {CAN_CHANGE} FOR UPDATE", order_id)
             if row is None:
                 return None
             products = await conn.fetch(
@@ -323,7 +347,8 @@ class PostgresShop:
             )
             lines = _edited(self._order(row).items, items, [Product(**p) for p in products])
             row = await conn.fetchrow(
-                "UPDATE orders SET items = $2::jsonb, total = $3 WHERE id = $1 RETURNING *", order_id,
+                "UPDATE orders SET items = $2::jsonb, total = $3, payment_note = '', "
+                "payment = CASE WHEN status = 'por_pagar' THEN 'pendiente' ELSE payment END WHERE id = $1 RETURNING *", order_id,
                 json.dumps([line.model_dump() for line in lines]), order_total(lines),
             )
         return self._order(row)
@@ -389,6 +414,7 @@ class MemoryShop:
         self._next_id = len(self._products) + 1
         self._images: dict[int, tuple[str, bytes]] = {}
         self._orders: dict[str, Order] = {}
+        self.payments = MemoryPayments(self._orders)
         self._customers: dict[str, dict[str, Any]] = {}
         self._chats: dict[str, dict[str, Any]] = {}
 
@@ -420,18 +446,22 @@ class MemoryShop:
     async def image(self, product_id: int) -> tuple[str, bytes] | None:
         return self._images.get(product_id)
 
-    async def create_order(self, data: OrderIn) -> Order:
+    async def create_order(self, data: OrderIn, chat: Chat | None = None) -> Order:
         lines, total = _priced(data, self._products.values())
+        status, payment = _start(total, await self.payments.settings())
         order = Order(
             **data.model_dump(exclude={"items", "expected_total"}),
             id=uuid.uuid4().hex,
             number=len(self._orders) + 1,
-            status="nuevo",
+            status=status,
+            payment=payment,
             items=lines,
             total=total,
             created_at=datetime.now(UTC),
         )
         self._orders[order.id] = order
+        if chat:
+            self.payments.chats[order.id] = chat
         saved = self._customer_row(data.phone)
         saved["name"] = saved["name"] or data.customer_name
         saved["address"] = saved["address"] or data.address
@@ -453,19 +483,21 @@ class MemoryShop:
 
     async def summary(self, since: datetime) -> Summary:
         orders = self._orders.values()
-        valid = [o for o in orders if o.created_at >= since and o.status != "cancelado"]
+        valid = [o for o in orders if o.created_at >= since and o.status not in NOT_SOLD]
         return Summary(
-            active=sum(o.status not in FINISHED for o in orders), orders=len(valid),
+            active=sum(o.status not in (*FINISHED, "por_pagar") for o in orders), orders=len(valid),
             sales=sum(o.total for o in valid), low_stock=await self.inventory.low_count(),
+            payments=sum((o.status, o.payment) == ("por_pagar", "en_revision") for o in orders),
         )
 
     async def order(self, order_id: str) -> Order | None:
         return self._orders.get(order_id)
 
     async def set_status(
-        self, order_id: str, status: OrderStatus, only_from: OrderStatus | None = None
+        self, order_id: str, status: OrderStatus, by_customer: bool = False
     ) -> Order | None:
-        if order_id not in self._orders or only_from not in (None, self._orders[order_id].status):
+        order = self._orders.get(order_id)
+        if order is None or (by_customer and not order.customer_can_change) or not _status_allowed(order, status):
             return None
         self._orders[order_id] = self._orders[order_id].model_copy(update={"status": status})
         self.inventory.order_changed(self._orders[order_id])
@@ -473,11 +505,14 @@ class MemoryShop:
 
     async def edit_order(self, order_id: str, items: list[OrderLineIn]) -> Order | None:
         order = self._orders.get(order_id)
-        if order is None or order.status != "nuevo":
+        if order is None or not order.customer_can_change:
             return None
         lines = _edited(order.items, items, self._products.values())
         self._orders[order_id] = order.model_copy(
-            update={"items": lines, "total": order_total(lines)}
+            update={
+                "items": lines, "total": order_total(lines), "payment_note": "",
+                "payment": "pendiente" if order.status == "por_pagar" else order.payment,
+            }
         )
         return self._orders[order_id]
 
@@ -500,7 +535,7 @@ class MemoryShop:
         if phone not in self._customers:
             return None
         orders = [o for o in self._orders.values() if o.phone == phone]
-        valid = [o for o in orders if o.status != "cancelado"]
+        valid = [o for o in orders if o.status not in NOT_SOLD]
         return Customer(
             **self._customers[phone], orders=len(valid), spent=sum(o.total for o in valid),
             last_order_at=max((o.created_at for o in orders), default=None),

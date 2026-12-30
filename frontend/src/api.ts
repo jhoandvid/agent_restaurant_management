@@ -75,6 +75,13 @@ export async function admin<T>(path: string, options: Options = {}): Promise<T> 
   }
 }
 
+/** Archivo privado del panel. */
+export async function adminFile(path: string): Promise<Blob> {
+  const response = await fetch(`/api/admin${path}`, { headers: { "X-API-Key": getKey() ?? "" } });
+  if (!response.ok) throw new ApiError(response.status, "No se pudo abrir el archivo.");
+  return response.blob();
+}
+
 export const useStore = () =>
   useQuery({ queryKey: ["store"], queryFn: () => api<{ name: string; chat: boolean }>("/store"), staleTime: Infinity });
 

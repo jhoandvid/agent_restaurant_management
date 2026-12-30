@@ -151,6 +151,7 @@ def _is_local(request: Request) -> bool:
 async def _answer(chat: WebChat, ctx: Context, shop: Any, key: str, body: ChatIn, local: bool) -> ChatOut:
     desk = await OrderDesk.open(shop, key)
     desk.memory.cart = dict(body.cart)
+    desk.chat = (WEB, key)
     if await is_attended(ctx, WEB, key):
         await desk.commit()
         await ctx.store.add(WEB, key, "user", body.text)
@@ -166,6 +167,7 @@ async def _answer(chat: WebChat, ctx: Context, shop: Any, key: str, body: ChatIn
     )
     reply = await chat.reply(turn, ctx, local)
     text = reply.text or (ctx.settings.handoff_message if reply.handoff else "")
+    text = await desk.with_payment(text, web=True)
     await desk.commit()
     try:
         await ctx.store.set_contact(WEB, key, desk.memory.phone, desk.memory.name)

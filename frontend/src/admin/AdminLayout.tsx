@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Boxes, ClipboardList, ExternalLink, LogOut, MessagesSquare, Users, UtensilsCrossed } from "lucide-react";
+import { Banknote, Boxes, ClipboardList, ExternalLink, LogOut, MessagesSquare, Users, UtensilsCrossed } from "lucide-react";
 import { type FormEvent } from "react";
 import { NavLink, Outlet } from "react-router";
 import { ApiError, admin, api, setKey, useKey, useStoreName } from "../api";
@@ -75,6 +75,7 @@ function Shell() {
           <NavLink to="/panel" end>
             <ClipboardList size={20} /> Pedidos
             {!!summary?.active && <span className="count" title="Pedidos por atender">{summary.active}</span>}
+            {!!summary?.payments && <span className="count alert" title="Pagos por validar">{summary.payments}</span>}
           </NavLink>
           <NavLink to="/panel/conversaciones">
             <MessagesSquare size={20} /> Conversaciones
@@ -82,6 +83,7 @@ function Shell() {
           </NavLink>
           <NavLink to="/panel/clientes"><Users size={20} /> Clientes</NavLink>
           <NavLink to="/panel/productos"><UtensilsCrossed size={20} /> Productos</NavLink>
+          <NavLink to="/panel/pagos"><Banknote size={20} /> Pagos</NavLink>
           {SHOW_INVENTORY && (
             <NavLink to="/panel/inventario">
               <Boxes size={20} /> Inventario

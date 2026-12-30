@@ -1,5 +1,35 @@
-export type OrderStatus = "nuevo" | "preparando" | "listo" | "en_camino" | "entregado" | "cancelado";
+export type OrderStatus = "por_pagar" | "nuevo" | "preparando" | "listo" | "en_camino" | "entregado" | "cancelado";
 export type Delivery = "domicilio" | "recoger";
+
+export type PaymentState = "" | "pendiente" | "en_revision" | "rechazado" | "validado";
+
+export interface Account {
+  method: string;
+  number: string;
+  holder: string;
+}
+
+export interface PaymentSettings {
+  enabled: boolean;
+  accounts: Account[];
+  instructions: string;
+  reads_receipts: boolean;
+}
+
+export interface OrderPaymentInfo {
+  state: PaymentState;
+  note: string;
+  accounts: Account[];
+  instructions: string;
+}
+
+export interface Receipt {
+  id: number;
+  mime: string;
+  reading: { amount: number; recipient_name: string; recipient_account: string; reference: string; date: string } | null;
+  issues: string[];
+  created_at: string;
+}
 
 export interface Product {
   id: number;
@@ -19,6 +49,7 @@ export interface OrderTracking {
   items: { product_id: number; name: string; price: number; quantity: number }[];
   total: number;
   created_at: string;
+  payment: PaymentState;
 }
 
 /** Datos que este navegador recuerda del cliente. */
@@ -86,6 +117,7 @@ export interface Summary {
   sales: number;
   low_stock: number;
   attention: number;
+  payments: number;
 }
 
 export type CaseKind = "cancelacion" | "cambio" | "reclamo" | "humano";
