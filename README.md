@@ -14,7 +14,7 @@ WhatsApp ⇄ Evolution API ──webhook──▶ app ──▶ cola (Redis) ─
 
 ```bash
 make setup     # genera .env con claves aleatorias y levanta todo
-make qr        # vincula WhatsApp (o http://localhost:8080/manager)
+make qr        # vincula WhatsApp (o http://localhost:7401/manager)
 ```
 
 Luego, en `.env`:
@@ -48,11 +48,11 @@ class MiAgente:
 
 | Servicio | Puerto | Notas |
 |---|---|---|
-| app | 8000 | Webhooks (token), `/send/text` y `/handoff` (header `X-API-Key`), `/health` |
-| evolution-api | 8080 | Conexión con WhatsApp; panel en `/manager` |
-| chatwoot | 3000 | Bandeja de atención para asesores (Postgres propio con pgvector + sidekiq) |
-| postgres | 5432 | db `evolution` (Evolution) y db `agent` (historial de la app) |
-| redis | 6379 | Con contraseña. db 0 = app (cola, traspasos), db 1 = Chatwoot, db 6 = Evolution |
+| app | 7400 | Webhooks (token), `/send/text` y `/handoff` (header `X-API-Key`), `/health` |
+| evolution-api | 7401 | Conexión con WhatsApp; panel en `/manager` |
+| chatwoot | 7402 | Bandeja de atención para asesores (Postgres propio con pgvector + sidekiq) |
+| postgres | 7432 | db `evolution` (Evolution) y db `agent` (historial de la app) |
+| redis | 7479 | Con contraseña. db 0 = app (cola, traspasos), db 1 = Chatwoot, db 6 = Evolution |
 
 Todos los puertos escuchan solo en `127.0.0.1`.
 
@@ -85,6 +85,6 @@ Cliente de Evolution (`ctx.evolution`): `send_text`, `send_media`, `send_audio`,
 ```bash
 make test                            # pruebas (no necesitan Docker)
 docker compose up -d postgres redis evolution-api
-uv run agent-with-whatsapp           # app local con recarga en :8000
-# para que Evolution le envíe eventos: EVOLUTION_WEBHOOK_URL=http://host.docker.internal:8000/webhook/evolution?token=${WEBHOOK_SECRET}
+uv run agent-with-whatsapp           # app local con recarga en :7400
+# para que Evolution le envíe eventos: EVOLUTION_WEBHOOK_URL=http://host.docker.internal:7400/webhook/evolution?token=${WEBHOOK_SECRET}
 ```

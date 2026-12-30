@@ -6,7 +6,7 @@ Revisión hecha el 2026-11-26 sobre Evolution API v2.3.8, Chatwoot v4.20.1 y la 
 
 | # | Medida | Cómo se verificó |
 |---|---|---|
-| 1 | Todos los puertos publicados escuchan solo en `127.0.0.1`; `chatwoot-postgres` no se publica | Conexión desde la IP de la red local a 3000/5432/6379/8000/8080: cerrados |
+| 1 | Todos los puertos publicados escuchan solo en `127.0.0.1`; `chatwoot-postgres` no se publica | Conexión desde la IP de la red local a 7402/7432/7479/7400/7401: cerrados |
 | 2 | Redis exige contraseña (`REDIS_PASSWORD`) | `redis-cli ping` sin clave → `NOAUTH` |
 | 3 | `POST /send/text` y `/handoff` exigen header `X-API-Key: $APP_API_KEY` | Sin clave / clave errónea → 401 (también en `make test`) |
 | 4 | Los webhooks (`/webhook/evolution`, `/webhook/chatwoot`) exigen `?token=$WEBHOOK_SECRET` (obligatorio, mínimo 24 caracteres; la app no arranca sin él) | Sin token / token erróneo → 401 (también en `make test`) |

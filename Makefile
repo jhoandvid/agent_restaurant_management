@@ -38,7 +38,7 @@ chatwoot: ## Conecta la instancia con Chatwoot (usa CHATWOOT_* del .env)
 	uv run evo chatwoot
 
 handoffs: ## Chats atendidos por un humano (bot en silencio)
-	@curl -s -H "X-API-Key: $$(grep -E '^APP_API_KEY=' .env | cut -d= -f2)" localhost:8000/handoff; echo
+	@curl -s -H "X-API-Key: $$(grep -E '^APP_API_KEY=' .env | cut -d= -f2)" localhost:7400/handoff; echo
 
 test: ## Ejecuta las pruebas
 	uv run pytest -q

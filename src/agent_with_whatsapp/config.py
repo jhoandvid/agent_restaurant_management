@@ -8,7 +8,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     # ---------------- Evolution ----------------
-    evolution_base_url: str = "http://localhost:8080"
+    evolution_base_url: str = "http://localhost:7401"
     evolution_api_key: str
     evolution_instance: str = "main"
     # Crea la instancia EVOLUTION_INSTANCE al arrancar la app si no existe
@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     app_api_key: str = Field(min_length=24)
 
     # ---------------- Infra ----------------
-    redis_url: str = "redis://localhost:6379/0"
+    redis_url: str = "redis://localhost:7479/0"
     database_url: str = ""
     log_level: str = "INFO"
 

@@ -48,7 +48,7 @@ corrígelo a mano (paso 4) o vuelve a guardar la integración.
 
 ## 1. Crear el administrador de Chatwoot
 
-1. Abre `https://chat.tudominio.com` (o `http://localhost:3000`).
+1. Abre `https://chat.tudominio.com` (o `http://localhost:7402`).
 2. Completa el formulario inicial. **El primero que entra queda como super admin**: hazlo
    inmediatamente después de levantar Chatwoot, antes de exponerlo.
 3. Guarda la contraseña en un gestor de contraseñas.
@@ -101,7 +101,7 @@ Elige **una** opción.
 ### Opción B — `curl`
 
 ```bash
-EVO_URL=https://evo.tudominio.com        # o http://localhost:8080 desde el propio servidor
+EVO_URL=https://evo.tudominio.com        # o http://localhost:7401 desde el propio servidor
 EVO_KEY=<AUTHENTICATION_API_KEY>
 INSTANCE=main
 

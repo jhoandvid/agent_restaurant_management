@@ -128,7 +128,7 @@ async def ensure_instance(evolution: EvolutionClient, retries: int = 30, delay: 
             if exc.status_code == 404:
                 await evolution.create_instance()
                 log.warning(
-                    "Instancia '%s' creada. Escanea el QR en http://localhost:8080/manager "
+                    "Instancia '%s' creada. Escanea el QR en http://localhost:7401/manager "
                     "o con: uv run evo qr && open qr.png",
                     name,
                 )

@@ -1,7 +1,7 @@
 # Chatwoot + Evolution API
 
 Chatwoot es la bandeja de atención: los mensajes de WhatsApp llegan como conversaciones y los agentes
-responden desde http://localhost:3000. Usa la integración **nativa** de Evolution.
+responden desde http://localhost:7402. Usa la integración **nativa** de Evolution.
 
 > ¿En un servidor o sin la CLI? Ver [chatwoot-manual-servidor.md](chatwoot-manual-servidor.md).
 
@@ -16,7 +16,7 @@ WhatsApp ⇄ Evolution ──(API Chatwoot)──▶ Chatwoot   (mensajes entran
 
 | Servicio | Qué es |
 |---|---|
-| `chatwoot` | Web + API en http://localhost:3000 |
+| `chatwoot` | Web + API en http://localhost:7402 |
 | `chatwoot-sidekiq` | Procesa trabajos en segundo plano (envíos, webhooks) |
 | `chatwoot-postgres` | Postgres propio con pgvector (Chatwoot lo exige) |
 | `chatwoot-init` | Crea/migra la base de datos al arrancar y termina |
@@ -25,10 +25,10 @@ Redis es compartido (db 1 para Chatwoot), con contraseña.
 
 ## Puesta en marcha (una sola vez)
 
-1. **Crear el administrador**: abre http://localhost:3000 y completa el formulario inicial
+1. **Crear el administrador**: abre http://localhost:7402 y completa el formulario inicial
    (nombre, empresa, email, contraseña). ⚠️ El primero que entra se vuelve super admin; por eso
    Chatwoot solo escucha en `127.0.0.1`. El registro público queda desactivado.
-2. **Account ID**: después de entrar, la URL es `http://localhost:3000/app/accounts/<ID>/...`.
+2. **Account ID**: después de entrar, la URL es `http://localhost:7402/app/accounts/<ID>/...`.
 3. **Token de API**: avatar (abajo a la izquierda) → **Configuración del perfil** → **Token de acceso** → copiar.
 4. Ponlos en `.env`:
    ```

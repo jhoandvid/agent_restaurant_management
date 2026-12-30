@@ -140,9 +140,9 @@ Mientras un humano atiende, los mensajes del cliente se siguen guardando en el h
 make handoffs                                        # chats en manos de un humano
 KEY=$(grep ^APP_API_KEY= .env | cut -d= -f2)
 curl -X DELETE -H "X-API-Key: $KEY" \
-  "localhost:8000/handoff/main/573001234567@s.whatsapp.net"     # devolver el chat al bot
+  "localhost:7400/handoff/main/573001234567@s.whatsapp.net"     # devolver el chat al bot
 curl -X POST -H "X-API-Key: $KEY" \
-  "localhost:8000/handoff/main/573001234567@s.whatsapp.net"     # silenciar el bot en ese chat
+  "localhost:7400/handoff/main/573001234567@s.whatsapp.net"     # silenciar el bot en ese chat
 ```
 
 ## Probar

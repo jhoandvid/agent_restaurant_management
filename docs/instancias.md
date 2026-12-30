@@ -14,7 +14,7 @@ Con `AUTO_CREATE_INSTANCE=true` (por defecto), al arrancar la app:
 Solo falta **escanear el QR** (ver abajo). En los logs de la app verás:
 
 ```
-Instancia 'main' creada. Escanea el QR en http://localhost:8080/manager o con: uv run evo qr && open qr.png
+Instancia 'main' creada. Escanea el QR en http://localhost:7401/manager o con: uv run evo qr && open qr.png
 ```
 
 ```bash
@@ -25,7 +25,7 @@ docker compose logs app | grep Instancia
 
 **Panel web (recomendado; el QR se refresca solo)**
 
-1. Abre http://localhost:8080/manager
+1. Abre http://localhost:7401/manager
 2. Entra con el valor de `EVOLUTION_API_KEY` (`grep EVOLUTION_API_KEY .env`).
 3. Abre la instancia → **Get QR Code**.
 4. En el celular: **WhatsApp → Dispositivos vinculados → Vincular dispositivo** y escanea.
@@ -47,7 +47,7 @@ uv run evo -i ventas create          # otra instancia (otro número)
 uv run evo -i ventas qr && open qr.png
 ```
 
-**Panel web**: http://localhost:8080/manager → **Instance +**
+**Panel web**: http://localhost:7401/manager → **Instance +**
 - Name: igual a `EVOLUTION_INSTANCE` (la app usa ese nombre)
 - Channel: `Baileys`
 - Token: vacío (se genera solo)
@@ -56,7 +56,7 @@ uv run evo -i ventas qr && open qr.png
 
 ```bash
 source .env
-curl -X POST http://localhost:8080/instance/create \
+curl -X POST http://localhost:7401/instance/create \
   -H "apikey: $EVOLUTION_API_KEY" -H "Content-Type: application/json" \
   -d '{"instanceName":"main","qrcode":true,"integration":"WHATSAPP-BAILEYS"}'
 ```
