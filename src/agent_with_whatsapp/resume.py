@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 EVERY = 30  # segundos entre revisiones
+TOO_OLD = timedelta(hours=24)  # tras tanto silencio, escribirle de la nada sorprende: queda para el equipo
 SORRY = "Perdona la demora 🙏 Sigo yo por aquí."
 SORRY_CASE = (
     "Perdona la demora 🙏 El equipo todavía no ha podido escribirte, pero tu solicitud sigue abierta y la van a revisar. "
@@ -82,6 +83,9 @@ async def _resume(ctx: "Context", web: "WebChat", instance: str, chat_id: str, n
         since = chat.case.created_at  # espera desde que pidió ayuda, aunque no haya vuelto a escribir
     else:
         return  # el equipo ya contestó
+    latest = (pending[-1].created_at if pending else None) or since
+    if now - latest > TOO_OLD:
+        return
     started = await ctx.handoff.started(instance, chat_id)
     if now - max(since, started or since) < timedelta(minutes=ctx.settings.human_reply_minutes):
         return

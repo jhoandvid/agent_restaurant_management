@@ -63,6 +63,12 @@ async def test_case_stays_open_and_the_team_can_take_it_back(inbox):  # noqa: F8
     assert len(texts(inbox)) == sent and not (await listing(inbox))["items"][0]["bot_back"]
 
 
+async def test_old_cases_are_left_to_the_team(inbox):  # noqa: F811
+    await whatsapp(inbox, "tengo una queja", "A1")
+    await later(inbox, 25 * 60)
+    assert len(texts(inbox)) == 1 and not (await listing(inbox))["items"][0]["bot_back"]
+
+
 async def test_nothing_to_do_if_the_team_answered(inbox):  # noqa: F811
     await whatsapp(inbox, "tengo una queja", "A1")
     c = (await listing(inbox))["items"][0]

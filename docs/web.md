@@ -156,6 +156,7 @@ bot se disculpa por la demora, contesta lo pendiente y sigue atendiendo.
 - El caso **sigue abierto y en rojo**: el bot acompaña, pero lo resuelve una persona. En el panel dice "Lo retomó el bot".
 - Si alguien del equipo escribe, desde donde sea, el bot vuelve a callar y el tiempo empieza de nuevo.
 - Si lo último del cliente fue una despedida ("ok, gracias"), el bot queda disponible sin escribir nada.
+- Si el cliente lleva más de 24 horas sin escribir, el bot no le escribe: queda para el equipo.
 - No aplica durante una pausa por saturación. En la web, `personal` no retoma chats: lo hace el guiado.
 
 ### Clientes que saturan al bot
